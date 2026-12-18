@@ -4,6 +4,7 @@
 #include "PluginEditor.h"
 #include "ui/Strip.h"
 #include "ui/Display.h"
+#include <st_shell/testing/st_test_app.h>
 #if JUCE_MAC
  #include <AudioToolbox/AudioToolbox.h>
 #endif
@@ -767,7 +768,7 @@ int main (int argc, char** argv)
     {
         snapshotDir = juce::File (args[args.indexOf ("--snapshot") + 1]);
         juce::JUCEApplicationBase::createInstance = &createSnapshotApp;
-        return juce::JUCEApplicationBase::main (argc, (const char**) argv);
+        return st::runTestApp (argc, argv);
     }
     return runTests();
 }

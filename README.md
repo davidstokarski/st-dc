@@ -14,6 +14,11 @@ copy `ST DC.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST DC.component` to `
 The builds are ad-hoc signed; if macOS blocks them run
 `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ST DC.vst3" ~/Library/Audio/Plug-Ins/Components/"ST DC.component"`.
 
+**Download (Windows, 64-bit):**
+[ST-DC-Windows.zip](https://github.com/davidstokarski/st-dc/releases/latest/download/ST-DC-Windows.zip).
+On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST DC.vst3` to
+`C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
+
 ## Which engine for which drum
 
 | Part | Engine | Why |

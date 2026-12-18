@@ -537,14 +537,14 @@ static void testAnalyzer()
     };
     // big host blocks (2048) with 60 fps UI updates in between: the sine must stay clean (continuous reads)
     for (int b = 0; b < 40; ++b) { pushSine (2048); an.update (1.0 / 60.0); }
-    float peak = -200.0f, far = -200.0f;
+    float peak = -200.0f, farLevel = -200.0f;
     for (int i = 0; i < an.getNumPoints(); ++i)
     {
         const float f = an.getFrequencyForPoint (i), l = an.getLevelsDb()[(size_t) i];
         if (std::abs (f - 1000.0f) < 60.0f) peak = juce::jmax (peak, l);
-        if (f > 4000.0f) far = juce::jmax (far, l);
+        if (f > 4000.0f) farLevel = juce::jmax (farLevel, l);
     }
-    check (peak > -12.0f && far < peak - 70.0f, "clean sine in the spectrum (peak " + juce::String (peak, 1) + ", far " + juce::String (far, 1) + " dB)");
+    check (peak > -12.0f && farLevel < peak - 70.0f, "clean sine in the spectrum (peak " + juce::String (peak, 1) + ", far " + juce::String (farLevel, 1) + " dB)");
     // a UI frame without new audio (between host blocks) holds the display instead of dipping
     const auto before = an.getLevelsDb();
     const bool changed = an.update (1.0 / 60.0);

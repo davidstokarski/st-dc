@@ -6,7 +6,7 @@ namespace stdc
 //==============================================================================
 RoleSelector::RoleSelector (StDcProcessor& p) : proc (p)
 {
-    setTooltip ("Drum part: picks the compression engine built for it and loads a starting point (undo with Cmd-Z)");
+    setTooltip (juce::String ("Drum part: picks the compression engine built for it and loads a starting point (undo with ") + st::platform::kCmdKey + "-Z)");
     lit.snap ((float) proc.getRole());
     startTimerHz (60);
 }

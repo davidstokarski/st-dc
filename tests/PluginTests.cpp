@@ -6,6 +6,7 @@
 #include "ui/Strip.h"
 #include "ui/Display.h"
 #include <st_shell/testing/st_test_app.h>
+#include <st_shell/testing/st_gestures.h>
 #if JUCE_MAC
  #include <AudioToolbox/AudioToolbox.h>
 #endif
@@ -610,6 +611,18 @@ static void testHistoryMotion()
     check (rs < rr * 0.45, "level line is an envelope, not raw peaks (" + juce::String (rr, 2) + " -> " + juce::String (rs, 2) + " dB per frame)");
 }
 
+// Double-click types a value, Cmd (Ctrl on Windows) click resets, on every control that holds a number.
+static void testGestures()
+{
+    StDcProcessor p;
+    p.prepareToPlay (48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    ed->setSize (StDcEditor::designWidth, StDcEditor::designHeight);
+    const int tried = st::testing::checkGestures (*ed, [] (bool ok, const juce::String& what) { if (! ok) check (false, what); });
+    check (tried > 9, "gestures on every knob and value");
+    std::cout << "  gestures: " << tried << " knobs and values type on double-click and reset on Cmd-click\n";
+}
+
 int runStateCompat (int& numChecks, bool sideBySide);   // StateCompat.cpp
 
 static int runTests()
@@ -622,6 +635,7 @@ static int runTests()
     testNulls();
     testProcessor();
     testMultiView();
+    testGestures();
     {
         int checks = 0;
         failures += runStateCompat (checks, false);

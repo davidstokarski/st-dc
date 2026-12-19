@@ -55,7 +55,7 @@ private:
     struct Point { float in, out, gain; };
     std::vector<Point> points, slopes;
     std::vector<float> in, out, gain, presence, edge, gridEdge, softIn, softGain, line;   // one per pixel column
-    std::vector<float> glow, glowScratch, glowRow[2], rowFade;
+    std::vector<float> glow, glowScratch, glowRow[2], rowFade, bodyStart;
     int glowW = 0, glowH = 0;
     float glowCell = 1.0f;
 
@@ -164,6 +164,7 @@ public:
 
     void tick (double dt);
 
+    void resized() override { scaleImage = {}; }
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override { hover = false; }
@@ -181,7 +182,8 @@ private:
     float shownHz = 0.0f;
     st::Animated lit, out;              // handle pointed at or dragged; handle visible
     EdgedText name, value;
-    juce::Image image;
+    juce::Image scaleImage, image;      // grid and frequency marks; the moving spectrum
+    float scaleOfImages = 0.0f;
     std::vector<float> top, reduced, line, across, softTop, softReduced;   // one per pixel column
     static constexpr float minHz = 20.0f, maxHz = 20000.0f, minDb = -90.0f, maxDb = 0.0f;
 
@@ -192,6 +194,7 @@ private:
     float xToHz (float x) const;
     juce::Rectangle<float> handleBounds() const;
     bool overHandle (juce::Point<float>) const;
+    void renderScale (float scale);
     void renderSpectrum (float scale);
     void paintFilter (juce::Graphics&);
 };

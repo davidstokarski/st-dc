@@ -88,6 +88,7 @@ namespace
                         if (n.weight > 0.0f) { top = juce::jmin (top, n.centre - n.reach - 0.5f); bottom = juce::jmax (bottom, n.centre + n.reach + 0.5f); }
 
                 const int y0 = juce::jlimit (0, h - 1, (int) std::floor (top - 0.5f)), y1 = juce::jmin (h - 1, (int) std::ceil (bottom - 0.5f));
+                if (down != nullptr && (*down)[(size_t) y0] <= 0.0f) { left = here; here = right; continue; }   // faded out from here down
                 const float perRow = 1.0f / stretch, strength = 256.0f * a;
                 auto* px = reinterpret_cast<juce::uint32*> (bd.getPixelPointer (x, y0));
                 for (int row = y0; row <= y1; ++row, px += rowStep)
@@ -353,6 +354,10 @@ void HistoryRaster::render()
     for (int y = 0; y < h; ++y) rowFade[(size_t) y] = levelFade ((float) y + 0.5f);
     softness (in, softIn);
     softness (gain, softGain);
+    constexpr int block = 32;   // columns
+    bodyStart.assign ((size_t) (w / block + 1), (float) h);
+    for (int x = 0; x < w; ++x)   // where the input body begins in each block
+        bodyStart[(size_t) (x / block)] = juce::jmin (bodyStart[(size_t) (x / block)], in[(size_t) x] - 0.5f / softIn[(size_t) x]);
     glowH = 0;
     if (any) renderGlow();
     const int glowEnd = juce::jmin (h, (int) ((float) glowH * glowCell));
@@ -400,10 +405,19 @@ void HistoryRaster::render()
         };
         if (y >= glowEnd)
         {
-            for (int x = 0; x < w; ++x)
+            for (int from = 0; from < w; from += block)
             {
-                const float c = clamp01 ((yy - pin[x]) * sin[x] + 0.5f) * bodyAlpha * e[x], l = grid * ge[x] * (1.0f - c);
-                px[x] = pack (l + c, l + br * c, l + bg * c, l + bb * c);
+                const int to = juce::jmin (w, from + block);
+                if (grid <= 0.0f && (bodyAlpha <= 0.0f || yy <= bodyStart[(size_t) (from / block)]))   // nothing here: most of the picture
+                {
+                    std::fill (px + from, px + to, 0u);
+                    continue;
+                }
+                for (int x = from; x < to; ++x)
+                {
+                    const float c = clamp01 ((yy - pin[x]) * sin[x] + 0.5f) * bodyAlpha * e[x], l = grid * ge[x] * (1.0f - c);
+                    px[x] = pack (l + c, l + br * c, l + bg * c, l + bb * c);
+                }
             }
             continue;
         }
@@ -756,6 +770,27 @@ void SpectrumView::tick (double dt)
     if (changed) repaint();
 }
 
+/** What stands still: the frequency grid and its marks. */
+void SpectrumView::renderScale (float scale)
+{
+    scaleOfImages = scale;
+    scaleImage = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * scale)),
+                              juce::jmax (1, juce::roundToInt ((float) getHeight() * scale)), true);
+    juce::Graphics g (scaleImage);
+    g.addTransform (juce::AffineTransform::scale (scale));
+    const auto& t = st::Theme::get();
+    const auto r = plot();
+    for (float hz : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
+    {
+        const float x = hzToX (hz);
+        st::paint::fadedLine (g, { x, r.getY() }, { x, r.getBottom() }, juce::Colours::white.withAlpha (0.04f), 0.8f, 0.15f);
+    }
+    g.setFont (st::fonts::medium (11.1f));
+    g.setColour (t.textFaint);
+    for (auto [hz, label] : { std::pair<float, const char*> { 100.0f, "100" }, { 1000.0f, "1k" }, { 10000.0f, "10k" } })
+        g.drawText (label, juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ hzToX (hz), r.getBottom() + 8.4f }), juce::Justification::centred, false);
+}
+
 /** The moving part, written column by column into an image: the input's outline with the purple band of what is taken
     away hanging below it, and a soft body with two threads under that. */
 void SpectrumView::renderSpectrum (float scale)
@@ -880,21 +915,17 @@ void SpectrumView::paint (juce::Graphics& g)
     const auto& t = st::Theme::get();
     const auto r = plot();
 
-    for (float hz : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
-    {
-        const float x = hzToX (hz);
-        st::paint::fadedLine (g, { x, r.getY() }, { x, r.getBottom() }, juce::Colours::white.withAlpha (0.04f), 0.8f, 0.15f);
-    }
-    g.setFont (st::fonts::medium (11.1f));
-    g.setColour (t.textFaint);
-    for (auto [hz, label] : { std::pair<float, const char*> { 100.0f, "100" }, { 1000.0f, "1k" }, { 10000.0f, "10k" } })
-        g.drawText (label, juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ hzToX (hz), r.getBottom() + 8.4f }), juce::Justification::centred, false);
+    const float scale = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (scaleImage.isNull() || std::abs (scale - scaleOfImages) > 0.001f) renderScale (scale);
+    g.setOpacity (1.0f);
+    g.drawImage (scaleImage, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 
     if (input.getNumPoints() > 1)
     {
-        renderSpectrum (juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor()));
-        g.setOpacity (1.0f);
-        g.drawImage (image, r, juce::RectanglePlacement::stretchToFit);
+        renderSpectrum (scale);
+        juce::Graphics::ScopedSaveState state (g);
+        g.addTransform (juce::AffineTransform::scale (1.0f / scale));   // pixel for pixel
+        g.drawImageAt (image, juce::roundToInt (r.getX() * scale), juce::roundToInt (r.getY() * scale));
     }
 
     paintFilter (g);

@@ -11,13 +11,11 @@ using st::video::Scene;
 
 namespace
 {
-/** A drum part's row in the part selector (0 Drum Bus, 1 Kick, 2 Snare, 3 Tom, 4 Cymbals, 5 Room, 6 Verb). */
+/** A drum part on the part wheel (0 Drum Bus, 1 Kick, 2 Snare, 3 Tom, 4 Cymbals, 5 Room, 6 Verb). */
 juce::Point<float> partRow (Director& d, int part)
 {
-    auto* sel = d.findType<stdc::RoleSelector>();
-    if (sel == nullptr) return d.ptr.pos;
-    const float y = (float) stdc::RoleSelector::headerHeight + ((float) part + 0.5f) * (float) stdc::RoleSelector::rowHeight;
-    return d.pointIn (*sel, { (float) sel->getWidth() * 0.4f, y });
+    auto* wheel = d.findType<stdc::PartWheel>();
+    return wheel != nullptr ? d.pointIn (*wheel, wheel->getPartCentre ((float) part)) : d.ptr.pos;
 }
 
 std::vector<Scene> scenes()

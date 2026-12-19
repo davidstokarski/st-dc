@@ -113,7 +113,7 @@ void drawRoleGlyph (juce::Graphics& g, int role, juce::Rectangle<float> a, juce:
                 const float x = 0.22f + 0.28f * (float) i;
                 p.startNewSubPath (P (x, 0.15f)); p.lineTo (P (x, 0.85f));
                 const float y = 0.35f + 0.18f * (float) ((i * 2) % 3);
-                g.fillRoundedRectangle (juce::Rectangle<float> (s * 0.18f, s * 0.08f).withCentre (P (x, y)), 1.0f);
+                g.fillRoundedRectangle (juce::Rectangle<float> (s * 0.18f + stroke, s * 0.08f + stroke).withCentre (P (x, y)), 1.0f + stroke * 0.5f);
             }
             break;
         }

@@ -4,18 +4,29 @@ using namespace stdc;
 
 StDcEditor::StDcEditor (StDcProcessor& p)
     : EditorBase (p, designWidth, designHeight),
-      proc (p), history (p), spectrum (p), knee (p), meters (p), roles (p), controls (p), footer (p)
+      proc (p), history (p),
+      spectrumGlass (history, backdropBehind()), kneeGlass (history, backdropBehind()),
+      leftGlass (history, backdropBehind()), rightGlass (history, backdropBehind()),
+      parts (p), spectrum (p), knee (p), meters (p), controls (p), footer (p)
 {
     header.setProductName ("DC");
+    header.setLogoColour (st::Theme::get().silkMark);
     header.setMultiViewCallback ([this] { toggleMultiView(); });
 
     auto& content = getContent();
-    for (juce::Component* c : { (juce::Component*) &history, (juce::Component*) &spectrum, (juce::Component*) &knee,
-                                (juce::Component*) &meters, (juce::Component*) &roles, (juce::Component*) &controls,
-                                (juce::Component*) &footer })
+    for (juce::Component* c : { (juce::Component*) &history, (juce::Component*) &spectrumGlass, (juce::Component*) &kneeGlass,
+                                (juce::Component*) &parts, (juce::Component*) &leftGlass, (juce::Component*) &rightGlass,
+                                (juce::Component*) &meters, (juce::Component*) &spectrum, (juce::Component*) &knee,
+                                (juce::Component*) &controls, (juce::Component*) &footer })
         content.addAndMakeVisible (c);
 
-    controls.setBufferedToImage (true);
+    for (auto* glass : panes())
+    {
+        glass->setBehindPainter ([this] (juce::Graphics& g) { history.paintScene (g); });   // without line, tag and numbers
+        glass->setBufferedToImage (true);   // blurred anew by refreshGlass only, not whenever something above it moves
+    }
+    for (auto* glass : { &spectrumGlass, &kneeGlass }) glass->setRadius (12.8f);
+    for (auto* glass : { &leftGlass, &rightGlass }) glass->setRadius (ControlBar::glassRadius);
     footer.setBufferedToImage (true);
     header.setBufferedToImage (true);
     header.toFront (false);
@@ -24,20 +35,57 @@ StDcEditor::StDcEditor (StDcProcessor& p)
     footer.onDisplayChanged = [this] (float r, float s) { setDisplay (r, s); };
     setDisplay ((float) (double) proc.uiState.getProperty ("displayRange", 48.0), (float) (double) proc.uiState.getProperty ("displaySeconds", 4.0));
 
-    clock = std::make_unique<st::FrameClock> (history, [this] (double dt)
-    {
-        history.tick (dt);
-        spectrum.tick (dt);
-        knee.tick (dt);
-        meters.tick (dt);
-    });
+    clock = std::make_unique<st::FrameClock> (history, [this] (double dt) { onFrame (dt); });
     relayout();
+}
+
+std::function<void (juce::Graphics&, juce::Rectangle<int>)> StDcEditor::backdropBehind()
+{
+    return [this] (juce::Graphics& g, juce::Rectangle<int>)
+    {
+        g.setOrigin (0, -historyY);   // the panes paint in the display's coordinates
+        paintBackground (g, { 0, 0, designWidth, designHeight });
+    };
 }
 
 StDcEditor::~StDcEditor()
 {
     clock.reset();
     multiView.reset();
+}
+
+void StDcEditor::onFrame (double dt)
+{
+    history.tick (dt);
+    spectrum.tick (dt);
+    knee.tick (dt);
+    meters.tick (dt);
+    parts.tick (dt);
+    controls.tick (dt);
+    refreshGlass (dt);
+}
+
+void StDcEditor::refreshGlass (double dt)
+{
+    // What is behind the glass is soft and dark: 30 times a second is plenty (half of the panes at a time), and
+    // only while there is something to see in the levels and they move (they glide on for a moment after the last block).
+    const auto& levels = proc.getEngine().history;
+    const auto written = levels.getWritten();
+    sinceMoving = written != frostedUpTo ? 0.0 : sinceMoving + dt;
+    sinceFrost += dt;
+    if (sinceMoving > 0.3 || sinceFrost < 1.0 / 62.0) return;
+
+    const auto frames = juce::jmin (written - frostedUpTo, (uint32_t) st::LevelHistory::kSize);
+    sinceSound += sinceFrost;
+    for (uint32_t i = written - frames; i != written; ++i)
+        if (const auto f = levels.read (i); juce::jmax (f.inDb, f.outDb) > -history.getRangeDb() || f.grDb < -0.02f)
+            sinceSound = 0.0;
+    sinceFrost = 0.0;
+    frostedUpTo = written;
+    if (sinceSound > shownSeconds + 0.5) return;
+    frostTurn ^= 1;
+    for (auto* glass : frostTurn == 0 ? std::array { &leftGlass, &kneeGlass } : std::array { &rightGlass, &spectrumGlass })
+        glass->repaint (glass->getLocalBounds().reduced (st::FrostPane::margin));
 }
 
 void StDcEditor::setDisplay (float rangeDb, float seconds)
@@ -47,6 +95,9 @@ void StDcEditor::setDisplay (float rangeDb, float seconds)
     history.setRangeDb (rangeDb);
     history.setSeconds (seconds);
     footer.setDisplay (rangeDb, seconds);
+    shownSeconds = seconds;
+    sinceMoving = sinceSound = 0.0;
+    for (auto* glass : panes()) glass->repaint();
 }
 
 void StDcEditor::toggleMultiView()
@@ -78,15 +129,18 @@ void StDcEditor::toggleMultiView()
 void StDcEditor::layout (juce::Rectangle<int>)
 {
     const auto all = getContent().getLocalBounds();
-    const int inner = designWidth;
-    history.setBounds (0, historyY, inner, historyH);
-    roles.setBounds (16, historyY + 12, 118, RoleSelector::preferredHeight());
-    history.setPlotLeft ((float) (roles.getRight() + 6));
-    history.setPlotRight ((float) (inner - 184));
-    knee.setBounds (designWidth - 176, historyY + 14, 156, 156);
-    meters.setBounds (knee.getX(), knee.getBottom() + 12, 156, historyY + historyH - knee.getBottom() - 18);
-    spectrum.setBounds (0, spectrumY, inner, spectrumH);
-    controls.setBounds (12, controlsY, inner - 24, ControlBar::height);
+    history.setBounds (0, historyY, historyW, historyH);
+    meters.setBounds (944, 51, 88, 453);
+    spectrumGlass.setGlassBounds ({ 16, 363, 282, 134 });
+    spectrum.setBounds (spectrumGlass.getGlassBounds());
+    kneeGlass.setGlassBounds ({ 771, 366, 131, 131 });
+    knee.setBounds (kneeGlass.getGlassBounds());
+    controls.setBounds (0, controlsY, designWidth, ControlBar::height);
+    leftGlass.setGlassBounds (ControlBar::getGlassBounds (0) + controls.getPosition());
+    rightGlass.setGlassBounds (ControlBar::getGlassBounds (1) + controls.getPosition());
+    // the arc shares its centre with the dial; its ends go under the glass
+    parts.setBounds (designWidth / 2 - (int) PartWheel::centreX, leftGlass.getGlassBounds().getY() - PartWheel::height,
+                     PartWheel::width, PartWheel::height);
     footer.setBounds (all.withTop (designHeight - footerHeight));
     if (multiView != nullptr) multiView->setBounds (all);
 }
@@ -101,17 +155,22 @@ void StDcEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int> area)
         backdropScale = pixelScale;
         backdrop = juce::Image (juce::Image::RGB, juce::roundToInt ((float) full.getWidth() * pixelScale),
                                 juce::roundToInt ((float) full.getHeight() * pixelScale), false);
-        juce::Graphics bg (backdrop);
-        bg.addTransform (juce::AffineTransform::scale (pixelScale));
-        renderBackdrop (bg, full.toFloat());
+        {
+            juce::Graphics bg (backdrop);
+            bg.addTransform (juce::AffineTransform::scale (pixelScale));
+            style::paintBackdrop (bg, full.toFloat(), (float) headerHeight - 0.8f, (float) footerHeight);
+        }
+        // a trace of noise, so the long dark gradient shows no bands
+        juce::Random rng (0x5717);
+        juce::Image::BitmapData bd (backdrop, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < bd.height; ++y)
+            for (int x = 0; x < bd.width; ++x)
+            {
+                auto* p = bd.getPixelPointer (x, y);
+                const float n = rng.nextFloat() + rng.nextFloat() - 0.5f;
+                for (int c = 0; c < 3; ++c) p[c] = (juce::uint8) juce::jlimit (0, 255, (int) std::floor ((float) p[c] + n));
+            }
     }
+    g.setOpacity (1.0f);
     g.drawImage (backdrop, area.toFloat(), juce::RectanglePlacement::stretchToFit);
-}
-
-void StDcEditor::renderBackdrop (juce::Graphics& g, juce::Rectangle<float> r)
-{
-    style::paintBackdrop (g, r);
-    // a faded divider between the level display and the spectrum
-    st::paint::fadedLine (g, { r.getX() + 24.0f, (float) spectrumY - 2.5f }, { r.getRight() - 24.0f, (float) spectrumY - 2.5f },
-                          juce::Colours::white.withAlpha (0.06f), 1.0f, 0.18f);
 }

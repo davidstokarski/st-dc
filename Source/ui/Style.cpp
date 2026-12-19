@@ -34,50 +34,63 @@ void applyTheme()
 
 juce::Colour grColour() { return juce::Colour (0xffa873f2); }
 
-void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r)
+juce::Colour dialWell() { const auto& t = st::Theme::get(); return t.bg0.interpolatedWith (t.bg1, 0.25f); }
+juce::Colour dialTick() { const auto& t = st::Theme::get(); return t.silkTick.interpolatedWith (t.bg0, 0.15f); }
+
+void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r, float headerHeight, float footerHeight)
 {
     const auto& t = st::Theme::get();
-    // base: graphite at the top fading to near-black
-    juce::ColourGradient base (t.displayTop, r.getCentreX(), r.getY(), t.bg0, r.getCentreX(), r.getBottom(), false);
-    base.addColour (0.42, t.displayTop.interpolatedWith (t.bg0, 0.55f));
-    base.addColour (0.78, t.bg1.interpolatedWith (t.bg0, 0.5f));
+    const float top = r.getY() + headerHeight, bottom = r.getBottom() - footerHeight;
+    juce::ColourGradient base (t.displayTop, 0.0f, top, t.silkWell, 0.0f, bottom, false);
+    base.addColour (0.42, t.bg1);
+    base.addColour (0.75, t.bg0);
     g.setGradientFill (base);
     g.fillRect (r);
 
-    // a wide soft light over the top centre, softer pools low left and right
-    auto pool = [&] (juce::Point<float> c, float radius, juce::Colour col, float alpha)
-    {
-        juce::ColourGradient rg (col.withAlpha (alpha), c.x, c.y, col.withAlpha (0.0f), c.x + radius, c.y, true);
-        g.setGradientFill (rg);
-        g.fillRect (r);
-    };
-    pool ({ r.getCentreX(), r.getY() - r.getHeight() * 0.1f }, r.getWidth() * 0.62f, t.displayGlow, 0.38f);
-    pool ({ r.getX() + r.getWidth() * 0.08f, r.getY() + r.getHeight() * 0.72f }, r.getWidth() * 0.34f, t.displayGlow, 0.14f);
-    pool ({ r.getRight() - r.getWidth() * 0.06f, r.getY() + r.getHeight() * 0.40f }, r.getWidth() * 0.30f, t.displayGlow, 0.12f);
+    const auto strip = t.bg0.interpolatedWith (t.bg1, 0.7f);
+    g.setGradientFill (juce::ColourGradient (t.bg1.interpolatedWith (t.bg2, 0.4f), 0.0f, r.getY(), strip, 0.0f, top, false));
+    g.fillRect (r.withBottom (top));
+    g.setColour (juce::Colours::white.withAlpha (0.06f));
+    g.fillRect (r.getX(), top, r.getWidth(), 0.8f);
 
-    // vignette towards the corners
-    juce::ColourGradient vignette (juce::Colours::transparentBlack, r.getCentreX(), r.getY() + r.getHeight() * 0.42f,
-                                   juce::Colours::black.withAlpha (0.42f), r.getX() - r.getWidth() * 0.05f, r.getY() + r.getHeight() * 0.42f, true);
-    g.setGradientFill (vignette);
-    g.fillRect (r);
+    g.setColour (strip);
+    g.fillRect (r.withTop (bottom));
+    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.fillRect (r.getX(), bottom, r.getWidth(), 0.8f);
 }
 
-void paintTray (juce::Graphics& g, juce::Rectangle<float> r)
+void strokeArc (juce::Graphics& g, juce::Point<float> c, float radius, float from, float to, float width)
+{
+    if (to < from) std::swap (from, to);
+    to = juce::jmax (to, from + 0.35f / radius);
+    juce::Path p;
+    p.addCentredArc (c.x, c.y, radius, radius, 0.0f, from, to, true);
+    g.strokePath (p, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void addRadial (juce::Path& p, juce::Point<float> c, float angle, float r0, float r1)
+{
+    p.startNewSubPath (c.getPointOnCircumference (r0, angle));
+    p.lineTo (c.getPointOnCircumference (r1, angle));
+}
+
+void paintKnobFace (juce::Graphics& g, juce::Point<float> c, float radius, float lift)
 {
     const auto& t = st::Theme::get();
-    juce::Path bar;
-    bar.addRoundedRectangle (r.getX() + 6.0f, r.getY(), r.getWidth() - 12.0f, r.getHeight() + 20.0f, 16.0f, 16.0f, true, true, false, false);
-    g.setGradientFill (juce::ColourGradient (t.bg2.withAlpha (0.92f), 0.0f, r.getY(), t.bg0.withAlpha (0.96f), 0.0f, r.getBottom(), false));
-    g.fillPath (bar);
-    // a faint fade in the middle of the tray
-    g.saveState();
-    g.reduceClipRegion (bar);
-    g.setGradientFill (juce::ColourGradient (t.displayGlow.withAlpha (0.16f), r.getCentreX(), r.getY(),
-                                             t.displayGlow.withAlpha (0.0f), r.getCentreX() + r.getWidth() * 0.45f, r.getY(), true));
-    g.fillRect (r);
-    g.restoreState();
-    st::paint::fadedLine (g, { r.getX() + 24.0f, r.getY() + 0.5f }, { r.getRight() - 24.0f, r.getY() + 0.5f },
-                          juce::Colours::white.withAlpha (0.10f), 1.0f, 0.18f);
+    const auto light = juce::Colours::white.withAlpha (lift);
+    g.setGradientFill (juce::ColourGradient (t.silkFaceTop.withAlpha (0.96f).overlaidWith (light), c.x, c.y - radius,
+                                             t.silkFace.withAlpha (0.96f).overlaidWith (light), c.x, c.y + radius, false));
+    g.fillEllipse (juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (c));
+    g.setColour (t.silkOutline);
+    strokeArc (g, c, radius, -knobTravel - 0.0175f, knobTravel + 0.0175f, 1.04f);
+}
+
+void textOn (juce::Graphics& g, const juce::String& text, const juce::Font& font, float centreX, float baseline)
+{
+    const float w = st::fonts::stringWidth (font, text);
+    juce::GlyphArrangement ga;
+    ga.addLineOfText (font, text, centreX - w * 0.5f, baseline);
+    ga.draw (g);
 }
 
 //==============================================================================

@@ -106,10 +106,6 @@ public:
     void setRangeDb (float r) { rangeDb = r; repaint(); }
     float getRangeDb() const noexcept { return rangeDb; }
     void setSeconds (float s) { seconds = s; repaint(); }
-    /** No longer used: the plot always runs from the left edge of the window to the meters. */
-    void setPlotRight (float) {}
-    void setPlotLeft (float) {}
-
     void paint (juce::Graphics&) override;
     /** The picture itself (levels, gain reduction, grid) softened, without threshold, engine name and numbers: what
         frosted glass over it shows (st::FrostPane::setBehindPainter). Same coordinates as paint(), and next to free

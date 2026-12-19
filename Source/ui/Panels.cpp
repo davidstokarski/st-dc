@@ -313,7 +313,7 @@ juce::Rectangle<int> ThresholdDial::tickArea (int first, int last) const
 
 void ThresholdDial::tick (double dt)
 {
-    live.update (dt, 0.12f);
+    live.update (dt, 0.2f);   // (as in the spectrum, so both readings agree)
     const float db = live.grDb;
 
     // tick i lights at i / 72 of the scale; none at rest

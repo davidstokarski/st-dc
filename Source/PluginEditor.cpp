@@ -25,12 +25,14 @@ StDcEditor::StDcEditor (StDcProcessor& p)
         glass->setBehindPainter ([this] (juce::Graphics& g) { history.paintScene (g); });   // without line, tag and numbers
         glass->setBufferedToImage (true);   // blurred anew by refreshGlass only, not whenever something above it moves
     }
-    for (auto* glass : { &spectrumGlass, &kneeGlass }) glass->setRadius (12.8f);
+    spectrumGlass.setRadius (SpectrumView::glassRadius);
+    kneeGlass.setRadius (KneeView::glassRadius);
     for (auto* glass : { &leftGlass, &rightGlass }) glass->setRadius (ControlBar::glassRadius);
     footer.setBufferedToImage (true);
     header.setBufferedToImage (true);
     header.toFront (false);
 
+    history.onTypeThreshold = [this] { if (auto* dial = controls.getKnob (ids::threshold)) dial->showTextEntry(); };
     footer.onMultiView = [this] { toggleMultiView(); };
     footer.onDisplayChanged = [this] (float r, float s) { setDisplay (r, s); };
     setDisplay ((float) (double) proc.uiState.getProperty ("displayRange", 48.0), (float) (double) proc.uiState.getProperty ("displaySeconds", 4.0));
@@ -43,7 +45,7 @@ std::function<void (juce::Graphics&, juce::Rectangle<int>)> StDcEditor::backdrop
 {
     return [this] (juce::Graphics& g, juce::Rectangle<int>)
     {
-        g.setOrigin (0, -historyY);   // the panes paint in the display's coordinates
+        g.setOrigin (-HistoryView::getDesignBounds().getPosition());   // the panes paint in the display's coordinates
         paintBackground (g, { 0, 0, designWidth, designHeight });
     };
 }
@@ -67,8 +69,9 @@ void StDcEditor::onFrame (double dt)
 
 void StDcEditor::refreshGlass (double dt)
 {
-    // What is behind the glass is soft and dark: 30 times a second is plenty (half of the panes at a time), and
-    // only while there is something to see in the levels and they move (they glide on for a moment after the last block).
+    // What is behind the glass is soft and dark: 20 times a second is plenty (the panes take turns, so no frame
+    // does it all), and only while there is something to see in the levels and they move (they glide on for a moment
+    // after the last block).
     const auto& levels = proc.getEngine().history;
     const auto written = levels.getWritten();
     sinceMoving = written != frostedUpTo ? 0.0 : sinceMoving + dt;
@@ -83,9 +86,11 @@ void StDcEditor::refreshGlass (double dt)
     sinceFrost = 0.0;
     frostedUpTo = written;
     if (sinceSound > shownSeconds + 0.5) return;
-    frostTurn ^= 1;
-    for (auto* glass : frostTurn == 0 ? std::array { &leftGlass, &kneeGlass } : std::array { &rightGlass, &spectrumGlass })
-        glass->repaint (glass->getLocalBounds().reduced (st::FrostPane::margin));
+    frostTurn = (frostTurn + 1) % 3;
+    auto refresh = [] (st::FrostPane& glass) { glass.repaint (glass.getLocalBounds().reduced (st::FrostPane::margin)); };
+    if (frostTurn == 0) refresh (leftGlass);
+    else if (frostTurn == 1) refresh (rightGlass);
+    else { refresh (spectrumGlass); refresh (kneeGlass); }
 }
 
 void StDcEditor::setDisplay (float rangeDb, float seconds)
@@ -129,11 +134,11 @@ void StDcEditor::toggleMultiView()
 void StDcEditor::layout (juce::Rectangle<int>)
 {
     const auto all = getContent().getLocalBounds();
-    history.setBounds (0, historyY, historyW, historyH);
-    meters.setBounds (944, 51, 88, 453);
-    spectrumGlass.setGlassBounds ({ 16, 363, 282, 134 });
+    history.setBounds (HistoryView::getDesignBounds());
+    meters.setBounds (MeterView::getDesignBounds());
+    spectrumGlass.setGlassBounds (SpectrumView::getDesignBounds());
     spectrum.setBounds (spectrumGlass.getGlassBounds());
-    kneeGlass.setGlassBounds ({ 771, 366, 131, 131 });
+    kneeGlass.setGlassBounds (KneeView::getDesignBounds());
     knee.setBounds (kneeGlass.getGlassBounds());
     controls.setBounds (0, controlsY, designWidth, ControlBar::height);
     leftGlass.setGlassBounds (ControlBar::getGlassBounds (0) + controls.getPosition());

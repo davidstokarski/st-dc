@@ -10,7 +10,7 @@ public:
     ~StDcEditor() override;
 
     static constexpr int designWidth = 1040, designHeight = 690;
-    static constexpr int historyY = 43, historyW = 960, historyH = 509, controlsY = 452, footerHeight = 40;
+    static constexpr int controlsY = 452, footerHeight = 40;
 
     /** Opens the Drum Multiview (every track with ST DC, plus the other ST plug-ins on those tracks). */
     void openMultiView() { if (multiView == nullptr) toggleMultiView(); }
@@ -36,7 +36,7 @@ private:
     juce::Image backdrop;
     float backdropScale = 0.0f;
     uint32_t frostedUpTo = 0;        // how much of the history the glass shows
-    int frostTurn = 0;               // which half of the panes is next
+    int frostTurn = 0;               // whose turn it is to be blurred anew
     double sinceFrost = 0.0, sinceMoving = 0.0, sinceSound = 0.0, shownSeconds = 4.0;
 
     void layout (juce::Rectangle<int> body) override;

@@ -10,10 +10,12 @@ verb) and it runs the engine built for it. Built on the shared module in `../st-
 
 Plugin-specific notes:
 
-- North star: FabFilter Pro-C (level display with GR trace, knee display, threshold handle, style/character split),
-  without FabFilter names or artwork. Look: near-black with a warm brown cast and soft brown fades, no textures
-  (tokens in `Source/ui/Style.cpp::applyTheme`, backdrop / tray in `paintBackdrop` / `paintTray`), caramel accent,
-  red gain reduction. Live meters / readouts read the `st::LevelHistory` (`st::LiveLevels`), never per-chunk atomics.
+- North star: the hits of one drum scrolling across the window, gain reduction hanging from the top, a large centre dial
+  (Threshold, ringed by the live gain reduction) with the seven drum parts in an arc over it, glass cards for the spectrum
+  and the knee. The family's silk style on graphite: warm white for what you set, purple for gain reduction
+  (`Source/ui/Style.cpp::applyTheme`). Never mention other companies' products, presets or artwork, in code, comments,
+  docs or tests.
+  Live meters / readouts read the `st::LevelHistory` (`st::LiveLevels`), never per-chunk atomics.
 - Parameters: `Source/Params.*` (IDs are permanent — never rename). Drum parts and engines: `Source/Roles.*`
   (order is permanent: it is the parameter value). Each part has an engine, a "why" and a starting point;
   `StDcProcessor::selectRole` applies it as one undo step (UI only; automation of `role` only switches the engine).

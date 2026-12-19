@@ -5,47 +5,46 @@ namespace stdc::style
 
 void applyTheme()
 {
-    // Near-black with a warm brown cast: neutral enough to read like a studio tool, brown in the fades and accents.
+    // The same graphite as the rest of the family, in ST Comp's and ST Master's two hues: warm white for everything you
+    // set, purple for gain reduction.
     auto& t = st::Theme::get();
-    t.bg0 = juce::Colour (0xff0a0908);
-    t.bg1 = juce::Colour (0xff11100e);
-    t.bg2 = juce::Colour (0xff191613);
-    t.bg3 = juce::Colour (0xff221e1a);
-    t.bg4 = juce::Colour (0xff2e2823);
-    t.stroke = juce::Colour (0xff2c2622);
-    t.strokeSoft = juce::Colour (0xff1b1815);
+    t.style = st::Theme::Style::silk;             // smoked glass, lifted tabs, open knob outlines, sentence case
+    t.displayTop  = juce::Colour (0xff27252c);
+    t.displayGlow = juce::Colour (0xff3b3a43);
+    t.bg0 = juce::Colour (0xff111013);
+    t.bg1 = juce::Colour (0xff18171b);
+    t.bg2 = juce::Colour (0xff1f1e23);
+    t.bg3 = juce::Colour (0xff29282e);
+    t.bg4 = juce::Colour (0xff36353c);
+    t.stroke = juce::Colour (0xff36353b);
+    t.strokeSoft = juce::Colour (0xff201f24);
     t.highlight = juce::Colour (0x12ffffff);
-    t.displayTop = juce::Colour (0xff1d1610);    // dark walnut haze at the top of the window
-    t.displayGlow = juce::Colour (0xff3e2b1c);   // warm light (selected part, top glow)
-    t.glassPanel = juce::Colour (0xb81c1815);
-    t.knobLight = juce::Colour (0xffb9b5b1);
-    t.knobDark = juce::Colour (0xff6b6763);
-    t.buttonTop = juce::Colour (0xff56514d);
-    t.buttonBottom = juce::Colour (0xff3e3a37);
-    t.text = juce::Colour (0xffeee9e4);
-    t.textDim = juce::Colour (0xffa9a098);
-    t.textFaint = juce::Colour (0xff6d655e);
-    t.accent = juce::Colour (0xffc4834d);        // caramel / copper
-    t.accent2 = juce::Colour (0xffe3b483);       // warm sand
-    t.spectrum = juce::Colour (0xffc8b8a8);
-    t.curve = juce::Colour (0xfff0dfc8);
-    t.danger = juce::Colour (0xffe2513f);        // gain reduction
-    t.warning = juce::Colour (0xffe8c15a);
+    t.glassPanel = juce::Colour (0xa8292830);
+    t.text = juce::Colour (0xffeeedf1);
+    t.textDim = juce::Colour (0xffa3a1aa);
+    t.textFaint = juce::Colour (0xff8f8d97);
+    t.spectrum = juce::Colour (0xffd9d7e0);       // levels, spectrum, meters
+    t.curve = juce::Colour (0xfff4f1f8);
+    t.accent = juce::Colour (0xffe6dccd);         // warm white: knobs, threshold, selected part, lit buttons
+    t.accent2 = juce::Colour (0xffe6dccd);
+    t.danger = juce::Colour (0xffe9857c);         // over 0 dB
+    t.positive = juce::Colour (0xff5b9bf0);
+    t.warning = juce::Colour (0xffd8d04f);
 }
 
-juce::Colour grColour() { return st::Theme::get().danger; }
+juce::Colour grColour() { return juce::Colour (0xffa873f2); }
 
 void paintBackdrop (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = st::Theme::get();
-    // base: dark brown at the top fading to near-black
+    // base: graphite at the top fading to near-black
     juce::ColourGradient base (t.displayTop, r.getCentreX(), r.getY(), t.bg0, r.getCentreX(), r.getBottom(), false);
     base.addColour (0.42, t.displayTop.interpolatedWith (t.bg0, 0.55f));
     base.addColour (0.78, t.bg1.interpolatedWith (t.bg0, 0.5f));
     g.setGradientFill (base);
     g.fillRect (r);
 
-    // brown fades: a wide warm light over the top centre, softer pools low left and right
+    // a wide soft light over the top centre, softer pools low left and right
     auto pool = [&] (juce::Point<float> c, float radius, juce::Colour col, float alpha)
     {
         juce::ColourGradient rg (col.withAlpha (alpha), c.x, c.y, col.withAlpha (0.0f), c.x + radius, c.y, true);
@@ -70,7 +69,7 @@ void paintTray (juce::Graphics& g, juce::Rectangle<float> r)
     bar.addRoundedRectangle (r.getX() + 6.0f, r.getY(), r.getWidth() - 12.0f, r.getHeight() + 20.0f, 16.0f, 16.0f, true, true, false, false);
     g.setGradientFill (juce::ColourGradient (t.bg2.withAlpha (0.92f), 0.0f, r.getY(), t.bg0.withAlpha (0.96f), 0.0f, r.getBottom(), false));
     g.fillPath (bar);
-    // a faint brown fade in the middle of the tray
+    // a faint fade in the middle of the tray
     g.saveState();
     g.reduceClipRegion (bar);
     g.setGradientFill (juce::ColourGradient (t.displayGlow.withAlpha (0.16f), r.getCentreX(), r.getY(),

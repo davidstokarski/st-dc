@@ -3,7 +3,7 @@
 A drum compressor for every part of the kit. Tell it which part of the kit the track is — **Drum Bus, Kick, Snare,
 Tom, Cymbals, Room or Verb** — and it runs the compression engine built for that part, with a starting point dialled
 in. It is part of the ST family (built on [st-shell](https://github.com/davidstokarski/st-shell)): near-black with
-soft brown fades, a Pro-style level display, and a **Drum Multiview** that shows every drum track in the session with the other ST
+warm white and purple, a scrolling level display, and a **Drum Multiview** that shows every drum track in the session with the other ST
 plug-ins on those tracks.
 
 ![ST DC](docs/screenshot.png)
@@ -34,15 +34,6 @@ On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST DC
 You can run any engine on any part with the **Engine** menu above the threshold; the engine that's running is named
 at the top left of the level display.
 
-Sources used for the choices above: Vintage King, ["The best compressors for mixing drums"](https://vintageking.com/blog/the-best-compressors-for-mixing-drums/);
-Sweetwater, ["All-button mode: Universal Audio 1176"](https://www.sweetwater.com/insync/all-button-mode-universal-audio-1176-really-explosive-drum/);
-Universal Audio, [1176 tips & tricks](https://www.uaudio.com/blogs/ua/1176-collection-tips) and
-[LA-2A tips & tricks](https://www.uaudio.com/blogs/ua/la-2a-collection-tips-tricks);
-Wikipedia, [LA-2A Leveling Amplifier](https://en.wikipedia.org/wiki/LA-2A_Leveling_Amplifier);
-Sound On Sound, [Drum compression](https://www.soundonsound.com/techniques/drum-compression);
-FabFilter, [Pro-C style and character](https://www.fabfilter.com/help/pro-c/using/styleandcharacter) (interaction model).
-Hardware names are mentioned only to explain the research; the plug-in uses its own engine names.
-
 ## Controls
 
 - **Drum Part** (left): picks the engine and loads that part's starting point (one undo step; right-click a part to
@@ -59,11 +50,11 @@ Hardware names are mentioned only to explain the research; the plug-in uses its 
 
 ## Display
 
-- **Level history** (Pro-style): input as a dark fill, output as a light fill with a line, gain reduction as a red
+- **Level history**: input as a dark fill, output as a light fill with a line, gain reduction as a purple
   trace hanging from the top, newest at the right; dashed threshold with a draggable handle.
 - **Knee**: the running engine's transfer curve with the live detector level riding it.
 - **Meters**: In / GR / Out with peak hold.
-- **Spectrum** (FFT) of the input with the compression on top of it: the red band is what the compressor is taking
+- **Spectrum** (FFT) of the input with the compression on top of it: the purple band is what the compressor is taking
   away right now. The side-chain high-pass is a dashed curve with a handle, and the region the detector doesn't hear
   is shaded.
 

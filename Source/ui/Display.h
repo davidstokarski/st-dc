@@ -6,7 +6,7 @@ namespace stdc
 {
 
 //==============================================================================
-/** The main display (Pro-style level history): input level as a dark fill rising from the bottom, output level as
+/** The main display (level history): input level as a dark fill rising from the bottom, output level as
     a lighter fill with a stroke, gain reduction as a red trace hanging from the top, all on one dB scale, newest at
     the right. The threshold is a dashed line with a pill handle you drag vertically. */
 class HistoryView : public juce::Component, public juce::SettableTooltipClient

@@ -27,6 +27,7 @@ private:
     StDcProcessor& proc;
     st::HistoryReader reader;
     st::SmoothScroll scroll;
+    HistoryRaster raster;
     std::vector<std::unique_ptr<st::Knob>> knobs;
     juce::Rectangle<int> partArea, historyArea, powerArea;
     float gr = 0.0f;

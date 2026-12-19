@@ -15,7 +15,6 @@ DcStrip::DcStrip (StDcProcessor& p) : proc (p), reader (p.getEngine().history, 1
     {
         auto k = std::make_unique<st::Knob> (proc.param (id), &proc.undoManager, label);
         k->setSize (st::Knob::Size::small);
-        k->setLook (st::Knob::Look::arc);
         k->setColour (t.accent);
         addAndMakeVisible (*k);
         knobs.push_back (std::move (k));
@@ -67,32 +66,30 @@ void DcStrip::paint (juce::Graphics& g)
     const auto& t = st::Theme::get();
     g.setColour (t.bg1);
     g.fillRect (getLocalBounds());
-    // the part label sits in a soft brown light
-    {
-        const auto pa = partArea.toFloat();
-        g.setGradientFill (juce::ColourGradient (t.displayGlow.withAlpha (0.42f), pa.getCentreX(), pa.getY() + pa.getHeight() * 0.3f,
-                                                 t.displayGlow.withAlpha (0.0f), pa.getRight() + 10.0f, pa.getBottom(), true));
-        g.fillRect (pa);
-    }
-    st::paint::fadedLine (g, { (float) partArea.getRight() - 0.5f, 6.0f }, { (float) partArea.getRight() - 0.5f, (float) getHeight() - 6.0f },
-                          juce::Colours::white.withAlpha (0.08f), 1.0f, 0.3f);
 
     // bypass switch
     const bool bypassed = proc.apvts.getRawParameterValue (ids::bypass)->load() > 0.5f;
-    st::icons::draw (g, st::icons::Icon::power, powerArea.toFloat().reduced (3.0f), bypassed ? t.warning : t.textDim.withAlpha (0.7f), 1.4f);
+    st::icons::draw (g, st::icons::Icon::power, powerArea.toFloat().reduced (3.0f), bypassed ? t.warning : t.silkInkQuiet, 1.4f);
 
     // drum part
     const int role = proc.getRole();
     const auto& info = getRoleInfo (role);
+    const auto ink = t.accent.interpolatedWith (juce::Colours::white, 0.25f);
     auto pa = partArea.toFloat().reduced (10.0f, 8.0f);
     const float gs = juce::jlimit (18.0f, 34.0f, (float) getHeight() * 0.22f);
-    style::drawRoleGlyph (g, role, juce::Rectangle<float> (gs, gs).withCentre ({ pa.getCentreX(), pa.getY() + 6.0f + gs * 0.5f }), t.accent2, 1.5f);
+    style::drawRoleGlyph (g, role, juce::Rectangle<float> (gs, gs).withCentre ({ pa.getCentreX(), pa.getY() + 6.0f + gs * 0.5f }), ink, 1.5f);
     auto text = pa.withTrimmedTop (gs + 10.0f);
-    g.setFont (st::fonts::semibold (13.0f));
-    g.setColour (t.text);
-    g.drawText (juce::String (info.name) + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")), text.removeFromTop (17.0f), juce::Justification::centred, false);
-    g.setFont (st::fonts::medium (10.5f));
-    g.setColour (t.textDim);
+    {
+        const auto row = text.removeFromTop (17.0f);
+        const auto font = st::fonts::semibold (13.6f);
+        const float w = st::fonts::stringWidth (font, info.name), x = row.getCentreX() - 0.5f * (w + 13.0f);
+        g.setFont (font);
+        g.setColour (t.text);
+        g.drawText (info.name, row.withX (x).withWidth (w + 4.0f), juce::Justification::centredLeft, false);
+        st::paint::menuArrow (g, { x + w + 9.5f, row.getCentreY() }, t.silkInkQuiet, 7.0f);
+    }
+    g.setFont (st::fonts::medium (11.0f));
+    g.setColour (t.textFaint);
     g.drawText (getAlgorithmInfo ((int) proc.getAlgorithm()).name, text.removeFromTop (14.0f), juce::Justification::centred, false);
     if (text.getHeight() >= 16.0f)
     {
@@ -101,32 +98,29 @@ void DcStrip::paint (juce::Graphics& g)
         g.drawText (st::params::formatDb (gr, 1, true, false), text.removeFromTop (18.0f).translated (0.0f, 2.0f), juce::Justification::centred, false);
     }
 
-    // history: input (dark), output (light), gain reduction (red) and the threshold
+    // history: the window's display in small, 3 seconds and 48 dB, with the threshold
     const auto h = historyArea.toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.3f));
-    g.fillRoundedRectangle (h, 5.0f);
-    constexpr float range = 48.0f;
-    auto yOf = [&] (float db) { return juce::jmap (juce::jlimit (-range, 0.0f, db), -range, 0.0f, h.getBottom() - 3.0f, h.getY() + 3.0f); };
-    const double fpp = 3.0 * reader.getFrameRate() / (double) juce::jmax (1.0f, h.getWidth());   // 3 seconds
-    st::HistoryPaths paths;
-    paths.build (reader, scroll.getPosition(), h.getX() - 2.0f, h.getRight(), fpp, yOf,
-                 [&] (float grDb) { return juce::jmap (juce::jlimit (0.0f, range, -grDb), 0.0f, range, h.getY() + 3.0f, h.getBottom() - 3.0f); },
-                 h.getBottom(), h.getY());
-    g.saveState();
-    g.reduceClipRegion (historyArea);
-    g.setColour (t.textFaint.withAlpha (0.3f));
-    g.fillPath (paths.inFill);
-    g.setColour (t.textDim.withAlpha (0.28f));
-    g.fillPath (paths.outFill);
-    g.setColour (t.text.withAlpha (0.45f));
-    g.strokePath (paths.outLine, juce::PathStrokeType (0.9f));
-    g.setColour (style::grColour());
-    g.strokePath (paths.grLine, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    const float ty = yOf (proc.apvts.getRawParameterValue (ids::threshold)->load());
-    const float dashes[] = { 3.0f, 3.0f };
-    g.setColour (t.accent.withAlpha (0.6f));
-    g.drawDashedLine ({ h.getX() + 4.0f, ty, h.getRight() - 4.0f, ty }, dashes, 2, 1.0f);
-    g.restoreState();
+    HistoryRaster::Layout l;
+    l.area = h;
+    l.rangeDb = 48.0f;
+    l.zeroY = h.getY() + 4.0f;
+    l.pxPerDb = (h.getHeight() - 8.0f) / l.rangeDb;
+    l.threadFloor = l.fadeTo = l.bodyBottom = h.getBottom();
+    l.fadeFrom = h.getY() + h.getHeight() * 0.66f;
+    l.bodyTop = h.getY();
+    l.gainDepth = h.getHeight() * 0.3f;
+    l.leftFade = h.getWidth() * 0.12f;
+    l.rightFade = h.getWidth() * 0.06f;
+    l.unit = 0.7f;
+    l.columnPx = 2.0f;
+    l.outputThreads = 3;
+    l.gainThreads = 4;
+    l.gridStepDb = 12.0f;
+    raster.set (reader, scroll.getPosition(), 3.0 * reader.getFrameRate() / (double) juce::jmax (1.0f, h.getWidth()), l);
+    raster.draw (g, *this);
+
+    const float ty = l.zeroY + l.pxPerDb * juce::jlimit (0.0f, l.rangeDb, -proc.apvts.getRawParameterValue (ids::threshold)->load());
+    st::paint::fadedLine (g, { h.getX(), ty }, { h.getRight(), ty }, t.accent.withAlpha (0.8f), 1.1f, 0.12f);
 }
 
 void DcStrip::mouseMove (const juce::MouseEvent& e)

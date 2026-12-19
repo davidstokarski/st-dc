@@ -1,5 +1,6 @@
 // ST DC whole-plugin tests: engine curves and timing, nulls, latency, stress, state, the Drum Multiview across
-// binaries, and editor snapshots (--snapshot <dir>).
+// binaries, sessions of released versions (StateCompat.cpp, alone with --state-compat, which
+// adds the released AUs in dist/ side by side), and editor snapshots (--snapshot <dir>).
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ui/Strip.h"
@@ -609,6 +610,8 @@ static void testHistoryMotion()
     check (rs < rr * 0.45, "level line is an envelope, not raw peaks (" + juce::String (rr, 2) + " -> " + juce::String (rs, 2) + " dB per frame)");
 }
 
+int runStateCompat (int& numChecks, bool sideBySide);   // StateCompat.cpp
+
 static int runTests()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -619,6 +622,10 @@ static int runTests()
     testNulls();
     testProcessor();
     testMultiView();
+    {
+        int checks = 0;
+        failures += runStateCompat (checks, false);
+    }
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }
@@ -769,6 +776,12 @@ int main (int argc, char** argv)
         snapshotDir = juce::File (args[args.indexOf ("--snapshot") + 1]);
         juce::JUCEApplicationBase::createInstance = &createSnapshotApp;
         return st::runTestApp (argc, argv);
+    }
+    if (args.contains ("--state-compat"))
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        int checks = 0;
+        return runStateCompat (checks, true) == 0 ? 0 : 1;
     }
     return runTests();
 }

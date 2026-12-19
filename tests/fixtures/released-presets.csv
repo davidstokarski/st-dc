@@ -1,0 +1,157 @@
+index,name,category,param,plain
+0,"Init","Factory",,
+1,"Init","Basics",,
+2,"Drum Bus Glue","Drum Parts",auto_gain,1
+2,"Drum Bus Glue","Drum Parts",auto_release,1
+2,"Drum Bus Glue","Drum Parts",character,1
+2,"Drum Bus Glue","Drum Parts",drive,10
+2,"Drum Bus Glue","Drum Parts",range,12
+2,"Drum Bus Glue","Drum Parts",release,200
+2,"Drum Bus Glue","Drum Parts",sc_hpf,90
+3,"Kick Punch","Drum Parts",attack,12
+3,"Kick Punch","Drum Parts",auto_gain,1
+3,"Kick Punch","Drum Parts",character,2
+3,"Kick Punch","Drum Parts",drive,15
+3,"Kick Punch","Drum Parts",knee,3
+3,"Kick Punch","Drum Parts",range,18
+3,"Kick Punch","Drum Parts",release,90
+3,"Kick Punch","Drum Parts",role,1
+3,"Kick Punch","Drum Parts",threshold,-20
+4,"Snare Crack","Drum Parts",attack,1.5
+4,"Snare Crack","Drum Parts",auto_gain,1
+4,"Snare Crack","Drum Parts",drive,15
+4,"Snare Crack","Drum Parts",knee,3
+4,"Snare Crack","Drum Parts",range,20
+4,"Snare Crack","Drum Parts",release,70
+4,"Snare Crack","Drum Parts",role,2
+4,"Snare Crack","Drum Parts",sc_hpf,60
+4,"Snare Crack","Drum Parts",threshold,-24
+5,"Tom Sustain","Drum Parts",attack,8
+5,"Tom Sustain","Drum Parts",auto_gain,1
+5,"Tom Sustain","Drum Parts",drive,10
+5,"Tom Sustain","Drum Parts",knee,4
+5,"Tom Sustain","Drum Parts",range,18
+5,"Tom Sustain","Drum Parts",ratio,6
+5,"Tom Sustain","Drum Parts",release,140
+5,"Tom Sustain","Drum Parts",role,3
+5,"Tom Sustain","Drum Parts",sc_hpf,50
+5,"Tom Sustain","Drum Parts",threshold,-26
+6,"Cymbal Leveller","Drum Parts",auto_gain,1
+6,"Cymbal Leveller","Drum Parts",character,1
+6,"Cymbal Leveller","Drum Parts",knee,12
+6,"Cymbal Leveller","Drum Parts",range,9
+6,"Cymbal Leveller","Drum Parts",ratio,3
+6,"Cymbal Leveller","Drum Parts",release,900
+6,"Cymbal Leveller","Drum Parts",role,4
+6,"Cymbal Leveller","Drum Parts",sc_hpf,160
+6,"Cymbal Leveller","Drum Parts",threshold,-22
+7,"Room Crush","Drum Parts",attack,0.100000001
+7,"Room Crush","Drum Parts",auto_gain,1
+7,"Room Crush","Drum Parts",drive,25
+7,"Room Crush","Drum Parts",knee,0
+7,"Room Crush","Drum Parts",mix,70
+7,"Room Crush","Drum Parts",range,36
+7,"Room Crush","Drum Parts",ratio,20
+7,"Room Crush","Drum Parts",release,60
+7,"Room Crush","Drum Parts",role,5
+7,"Room Crush","Drum Parts",sc_hpf,40
+7,"Room Crush","Drum Parts",threshold,-30
+8,"Verb Density","Drum Parts",attack,25
+8,"Verb Density","Drum Parts",auto_gain,1
+8,"Verb Density","Drum Parts",auto_release,1
+8,"Verb Density","Drum Parts",drive,10
+8,"Verb Density","Drum Parts",knee,10
+8,"Verb Density","Drum Parts",range,14
+8,"Verb Density","Drum Parts",ratio,3
+8,"Verb Density","Drum Parts",release,350
+8,"Verb Density","Drum Parts",role,6
+8,"Verb Density","Drum Parts",sc_hpf,120
+8,"Verb Density","Drum Parts",threshold,-26
+9,"Parallel Bus Smash","Drum Bus",attack,1
+9,"Parallel Bus Smash","Drum Bus",auto_gain,1
+9,"Parallel Bus Smash","Drum Bus",drive,30
+9,"Parallel Bus Smash","Drum Bus",mix,35
+9,"Parallel Bus Smash","Drum Bus",range,30
+9,"Parallel Bus Smash","Drum Bus",ratio,10
+9,"Parallel Bus Smash","Drum Bus",release,80
+9,"Parallel Bus Smash","Drum Bus",sc_hpf,90
+9,"Parallel Bus Smash","Drum Bus",threshold,-30
+10,"Gentle Bus 2:1","Drum Bus",attack,30
+10,"Gentle Bus 2:1","Drum Bus",auto_gain,1
+10,"Gentle Bus 2:1","Drum Bus",auto_release,1
+10,"Gentle Bus 2:1","Drum Bus",character,1
+10,"Gentle Bus 2:1","Drum Bus",drive,10
+10,"Gentle Bus 2:1","Drum Bus",range,6
+10,"Gentle Bus 2:1","Drum Bus",ratio,2
+10,"Gentle Bus 2:1","Drum Bus",release,200
+10,"Gentle Bus 2:1","Drum Bus",sc_hpf,90
+10,"Gentle Bus 2:1","Drum Bus",threshold,-14
+11,"Kick Thump","Kick",attack,25
+11,"Kick Thump","Kick",auto_gain,1
+11,"Kick Thump","Kick",character,2
+11,"Kick Thump","Kick",drive,30
+11,"Kick Thump","Kick",knee,3
+11,"Kick Thump","Kick",range,18
+11,"Kick Thump","Kick",ratio,6
+11,"Kick Thump","Kick",release,140
+11,"Kick Thump","Kick",role,1
+11,"Kick Thump","Kick",threshold,-20
+12,"Kick Tight","Kick",attack,4
+12,"Kick Tight","Kick",auto_gain,1
+12,"Kick Tight","Kick",character,2
+12,"Kick Tight","Kick",drive,15
+12,"Kick Tight","Kick",knee,3
+12,"Kick Tight","Kick",range,18
+12,"Kick Tight","Kick",release,60
+12,"Kick Tight","Kick",role,1
+12,"Kick Tight","Kick",threshold,-24
+13,"Snare Fat","Snare",attack,6
+13,"Snare Fat","Snare",auto_gain,1
+13,"Snare Fat","Snare",drive,25
+13,"Snare Fat","Snare",knee,3
+13,"Snare Fat","Snare",range,20
+13,"Snare Fat","Snare",ratio,8
+13,"Snare Fat","Snare",role,2
+13,"Snare Fat","Snare",sc_hpf,60
+13,"Snare Fat","Snare",threshold,-24
+14,"Snare Parallel","Snare",attack,0.0500000007
+14,"Snare Parallel","Snare",auto_gain,1
+14,"Snare Parallel","Snare",drive,15
+14,"Snare Parallel","Snare",knee,3
+14,"Snare Parallel","Snare",mix,40
+14,"Snare Parallel","Snare",range,20
+14,"Snare Parallel","Snare",ratio,20
+14,"Snare Parallel","Snare",release,70
+14,"Snare Parallel","Snare",role,2
+14,"Snare Parallel","Snare",sc_hpf,60
+14,"Snare Parallel","Snare",threshold,-34
+15,"Overheads Smooth","Cymbals",auto_gain,1
+15,"Overheads Smooth","Cymbals",character,1
+15,"Overheads Smooth","Cymbals",drive,8
+15,"Overheads Smooth","Cymbals",knee,12
+15,"Overheads Smooth","Cymbals",range,6
+15,"Overheads Smooth","Cymbals",ratio,3
+15,"Overheads Smooth","Cymbals",release,900
+15,"Overheads Smooth","Cymbals",role,4
+15,"Overheads Smooth","Cymbals",sc_hpf,160
+16,"Room Blend","Room",attack,0.100000001
+16,"Room Blend","Room",auto_gain,1
+16,"Room Blend","Room",drive,25
+16,"Room Blend","Room",knee,0
+16,"Room Blend","Room",mix,45
+16,"Room Blend","Room",range,36
+16,"Room Blend","Room",ratio,20
+16,"Room Blend","Room",release,120
+16,"Room Blend","Room",role,5
+16,"Room Blend","Room",sc_hpf,40
+16,"Room Blend","Room",threshold,-30
+17,"Verb Ducker (Side-Chain)","Verb",attack,5
+17,"Verb Ducker (Side-Chain)","Verb",auto_gain,1
+17,"Verb Ducker (Side-Chain)","Verb",drive,10
+17,"Verb Ducker (Side-Chain)","Verb",knee,10
+17,"Verb Ducker (Side-Chain)","Verb",range,12
+17,"Verb Ducker (Side-Chain)","Verb",ratio,6
+17,"Verb Ducker (Side-Chain)","Verb",release,250
+17,"Verb Ducker (Side-Chain)","Verb",role,6
+17,"Verb Ducker (Side-Chain)","Verb",sc_external,1
+17,"Verb Ducker (Side-Chain)","Verb",threshold,-30

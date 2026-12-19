@@ -39,7 +39,8 @@ with them and writes them itself.
 - Optimised arm64 Mac builds (the references' own arithmetic): loaded values and every block of sound must be identical. Values that
   went through a second save or preset may be off by 2e-7, because the released versions are too. There the test compares the
   numbers both write to the session file, exactly.
-- Other builds (Intel, Windows, Debug): values 1e-6, sound -70 dB RMS over the kept samples.
+- Other builds (Intel, Windows, Debug): values 1e-6, sound -60 dB RMS over the kept samples. The same code built for arm64 without fused
+  multiply-add, which is how those round, is -69.7 dB off in one render (96 kHz) and -76.5 dB or less in the others.
 
 If a new compiler breaks "identical" in *every* render, `default` included, by very little, build the tag `v0.1.4` with that
 compiler: if it differs in the same way, the sound engine hasn't changed.

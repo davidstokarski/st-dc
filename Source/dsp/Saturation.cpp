@@ -6,19 +6,20 @@ namespace stdc
 namespace
 {
     constexpr float kTubeBias = 0.3f;
+    const float kTubeOffset = std::tanh (kTubeBias);
     const float kTubeNorm = 1.0f / (1.0f - std::tanh (kTubeBias) * std::tanh (kTubeBias));   // 1 / sech^2(bias)
 
     /** Asymmetric tube-like curve, unity slope at 0, no DC at 0. */
-    inline float tube (float x) noexcept { return (std::tanh (x + kTubeBias) - std::tanh (kTubeBias)) * kTubeNorm; }
-    inline float tapeCurve (float x) noexcept { return x / std::pow (1.0f + std::pow (std::abs (x), 2.2f), 1.0f / 2.2f); }
+    inline float tube (float x, float offset, float norm) noexcept { return (st::dsp::quickTanh (x + kTubeBias) - offset) * norm; }
+    inline float tape (float x) noexcept { return x * st::dsp::quickPow (1.0f + st::dsp::quickPow (std::abs (x), 2.2f), -1.0f / 2.2f); }
 }
 
 float Saturator::shape (int character, float x) noexcept
 {
     switch (character)
     {
-        case 0:  return tube (x);
-        case 1:  return tapeCurve (x);
+        case 0:  return (std::tanh (x + kTubeBias) - std::tanh (kTubeBias)) * kTubeNorm;
+        case 1:  return x / std::pow (1.0f + std::pow (std::abs (x), 2.2f), 1.0f / 2.2f);
         default: return std::tanh (x);
     }
 }
@@ -68,40 +69,59 @@ void Saturator::process (float* const* data, int numCh, int n, float drive01, in
     }
 
     const float step = n > 1 ? (colourTo - colourFrom) / (float) n : 0.0f;
-    for (int c = 0; c < numCh; ++c)
+    const float offset = kTubeOffset, unity = kTubeNorm;   // local copies: the loops below run over plain numbers only
+    float work[2][kPiece];
+    for (int start = 0; start < n; start += kPiece)
     {
-        float* d = data[c];
-        float colour = colourFrom;
-        for (int i = 0; i < n; ++i, colour += step)
+        const int len = juce::jmin (kPiece, n - start);
+        float* d[2] = { data[0] + start, numCh > 1 ? data[1] + start : nullptr };
+        auto filter = [&] (auto& f, float* const* x)
         {
-            float x = d[i];
+            if (numCh > 1) f.process (x[0], x[1], len);
+            else           f.process (x[0], len, 0);
+        };
 
-            // 1. engine colour
-            const float f = asymmetric ? tube (x) : std::tanh (x);
-            x += colour * (f - x);
-
-            // 2. drive
-            if (driving)
-            {
-                float y;
-                switch (character)
-                {
-                    case 0:  y = tube (g * x) * norm; break;
-                    case 1:  y = tapeLp.processSample (c, tapeCurve (g * x) * norm); break;
-                    default:
-                    {
-                        // transformer: lows driven ~6 dB harder, then the same amount taken back off
-                        const float pre = x + xfmrPre.processSample (c, x);
-                        const float s = std::tanh (g * pre) * norm;
-                        y = s - 0.5f * xfmrPost.processSample (c, s);
-                        break;
-                    }
-                }
-                x += wet * (y - x);
-            }
-
-            d[i] = dc.processSample (c, x);
+        // 1. engine colour
+        for (int c = 0; c < numCh; ++c)
+        {
+            float* x = d[c];
+            const float colour = colourFrom + step * (float) start;
+            if (asymmetric)
+                for (int i = 0; i < len; ++i) x[i] += (colour + step * (float) i) * (tube (x[i], offset, unity) - x[i]);
+            else
+                for (int i = 0; i < len; ++i) x[i] += (colour + step * (float) i) * (st::dsp::quickTanh (x[i]) - x[i]);
         }
+
+        // 2. drive
+        if (driving)
+        {
+            float* y[2] = { work[0], work[1] };
+            if (character == 0)
+                for (int c = 0; c < numCh; ++c)
+                    for (int i = 0; i < len; ++i) y[c][i] = tube (g * d[c][i], offset, unity) * norm;
+            else if (character == 1)
+            {
+                for (int c = 0; c < numCh; ++c)
+                    for (int i = 0; i < len; ++i) y[c][i] = tape (g * d[c][i]) * norm;
+                filter (tapeLp, y);
+            }
+            else
+            {
+                // transformer: lows driven ~6 dB harder, then the same amount taken back off
+                float low[2][kPiece];
+                float* lows[2] = { low[0], low[1] };
+                for (int c = 0; c < numCh; ++c) std::copy (d[c], d[c] + len, lows[c]);
+                filter (xfmrPre, lows);
+                for (int c = 0; c < numCh; ++c)
+                    for (int i = 0; i < len; ++i) low[c][i] = y[c][i] = st::dsp::quickTanh (g * (d[c][i] + low[c][i])) * norm;
+                filter (xfmrPost, lows);
+                for (int c = 0; c < numCh; ++c)
+                    for (int i = 0; i < len; ++i) y[c][i] = y[c][i] - 0.5f * low[c][i];
+            }
+            for (int c = 0; c < numCh; ++c)
+                for (int i = 0; i < len; ++i) d[c][i] += wet * (y[c][i] - d[c][i]);
+        }
+        filter (dc, d);
     }
 }
 

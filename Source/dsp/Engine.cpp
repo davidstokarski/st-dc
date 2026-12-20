@@ -33,7 +33,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
     frameLength = juce::jmax (16, juce::roundToInt (fs * 0.004));
     history.setFrameRate (fs / frameLength);
     prepared = true;
-    setSettings (settings);
+    applySettings();
     reset();
 }
 
@@ -78,7 +78,14 @@ void Engine::updateSidechainFilter() noexcept
 
 void Engine::setSettings (const EngineSettings& s) noexcept
 {
+    if (s == settings) return;   // called for every chunk: nothing below needs doing while nothing moves
     settings = s;
+    applySettings();
+}
+
+void Engine::applySettings() noexcept
+{
+    const auto& s = settings;
     comp.setSettings (s.comp);
     inGain.setTarget (st::dsp::dbToGain (s.inputDb));
     outGain.setTarget (st::dsp::dbToGain (s.outputDb));
@@ -100,20 +107,22 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     if (n <= 0 || numCh <= 0) return;
 
     // ---- input gain; keep the raw input (bypass) in `dry`, latency-aligned with the oversampled path
-    for (int c = 0; c < numCh; ++c) dry.copyFrom (c, 0, main, c, 0, n);
-    {
-        float* d[2] = { main.getWritePointer (0), numCh > 1 ? main.getWritePointer (1) : nullptr };
-        for (int i = 0; i < n; ++i)
-        {
-            const float g = inGainRamp[(size_t) i] = inGain.getNext();
-            for (int c = 0; c < numCh; ++c) d[c][i] *= g;
-        }
-    }
-    for (int c = 0; c < numCh; ++c) dryDelay.processChannel (c, dry.getWritePointer (c), n);
-    dryDelay.advance (n);
-
+    float* d[2] = { main.getWritePointer (0), numCh > 1 ? main.getWritePointer (1) : nullptr };
     float inPeak = 0.0f;
-    for (int c = 0; c < numCh; ++c) inPeak = juce::jmax (inPeak, main.getMagnitude (c, 0, n));
+    for (int c = 0; c < numCh; ++c) std::copy (d[c], d[c] + n, dry.getWritePointer (c));
+    const bool inGainMoves = inGain.isSmoothing();
+    const float inGainNow = inGain.getCurrent();
+    if (inGainMoves) inGain.fillRamp (inGainRamp.data(), n);
+    for (int c = 0; c < numCh; ++c)
+    {
+        float* x = d[c];
+        const float* ramp = inGainRamp.data();
+        if (inGainMoves) for (int i = 0; i < n; ++i) x[i] *= ramp[i];
+        else             for (int i = 0; i < n; ++i) x[i] *= inGainNow;
+        inPeak = juce::jmax (inPeak, st::dsp::peakOf (x, n));
+        dryDelay.processChannel (c, dry.getWritePointer (c), n);
+    }
+    dryDelay.advance (n);
 
     // ---- detector: main signal or the side-chain input, high-passed
     const bool ext = settings.externalSidechain && sidechain != nullptr && sidechain->getNumChannels() > 0
@@ -124,10 +133,10 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
         else detector.copyFrom (c, 0, main, c, 0, n);
     }
     if (settings.scHighPassHz > 20.5f)
-        for (int c = 0; c < numCh; ++c)
+        for (auto& f : scFilter)
         {
-            float* d = detector.getWritePointer (c);
-            for (int i = 0; i < n; ++i) d[i] = scFilter[1].processSample (c, scFilter[0].processSample (c, d[i]));
+            if (numCh > 1) f.process (detector.getWritePointer (0), detector.getWritePointer (1), n);
+            else           f.process (detector.getWritePointer (0), n, 0);
         }
 
     // ---- gain computer + ballistics (base rate), applied before the colour stage
@@ -135,11 +144,12 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     float grMin = 0.0f, grSum = 0.0f;
     for (int c = 0; c < numCh; ++c)
     {
-        float* d = main.getWritePointer (c);
+        float* x = d[c];
         const float* g = comp.getGainDb (c);
+        const float* f = comp.getGain (c);
+        for (int i = 0; i < n; ++i) x[i] *= f[i];
         for (int i = 0; i < n; ++i)
         {
-            d[i] *= st::dsp::dbToGain (g[i]);
             grMin = juce::jmin (grMin, g[i]);
             grSum += g[i];
         }
@@ -151,8 +161,7 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
         const auto algo = settings.comp.algorithm;
         const float colour = Compressor::colourAmount (algo, grMean);
         const bool asym = algo == Algorithm::fet || algo == Algorithm::fetAll || algo == Algorithm::opto || algo == Algorithm::variMu;
-        float* ptrs[2] = { main.getWritePointer (0), numCh > 1 ? main.getWritePointer (1) : nullptr };
-        juce::dsp::AudioBlock<float> block (ptrs, (size_t) numCh, (size_t) n);
+        juce::dsp::AudioBlock<float> block (d, (size_t) numCh, (size_t) n);
         auto up = oversampler.processUp (block);
         float* upPtrs[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
         saturator.process (upPtrs, numCh, (int) up.getNumSamples(), settings.drive, settings.character, lastColour, colour, asym);
@@ -163,21 +172,33 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     // ---- make-up, mix, output, bypass
     float outPeak = 0.0f;
     {
-        float* d[2] = { main.getWritePointer (0), numCh > 1 ? main.getWritePointer (1) : nullptr };
         const float* raw[2] = { dry.getReadPointer (0), numCh > 1 ? dry.getReadPointer (1) : nullptr };
-        for (int i = 0; i < n; ++i)
+        auto finish = [] (float wet, float untouched, float ig, float mx, float og, float bp)
         {
-            const float mk = makeup.getNext(), mx = mixAmount.getNext(), og = outGain.getNext(), bp = bypassAmount.getNext();
-            const float ig = inGainRamp[(size_t) i];   // the Mix dry signal has the input gain too
-            for (int c = 0; c < numCh; ++c)
+            const float in = untouched * ig;   // the Mix dry signal has the input gain too
+            const float y = (in + mx * (wet - in)) * og;
+            return y + bp * (untouched - y);
+        };
+        if (inGainMoves || makeup.isSmoothing() || mixAmount.isSmoothing() || outGain.isSmoothing() || bypassAmount.isSmoothing())
+        {
+            if (! inGainMoves) std::fill_n (inGainRamp.begin(), n, inGainNow);
+            for (int i = 0; i < n; ++i)
             {
-                const float wet = d[c][i] * mk;
-                float y = (raw[c][i] * ig + mx * (wet - raw[c][i] * ig)) * og;
-                y += bp * (raw[c][i] - y);
-                d[c][i] = y;
-                outPeak = juce::jmax (outPeak, std::abs (y));
+                const float mk = makeup.getNext(), mx = mixAmount.getNext(), og = outGain.getNext(), bp = bypassAmount.getNext();
+                for (int c = 0; c < numCh; ++c) d[c][i] = finish (d[c][i] * mk, raw[c][i], inGainRamp[(size_t) i], mx, og, bp);
             }
         }
+        else
+        {
+            const float ig = inGainNow, mk = makeup.getCurrent(), mx = mixAmount.getCurrent(), og = outGain.getCurrent(), bp = bypassAmount.getCurrent();
+            for (int c = 0; c < numCh; ++c)
+            {
+                float* x = d[c];
+                const float* r = raw[c];
+                for (int i = 0; i < n; ++i) x[i] = finish (x[i] * mk, r[i], ig, mx, og, bp);
+            }
+        }
+        for (int c = 0; c < numCh; ++c) outPeak = juce::jmax (outPeak, st::dsp::peakOf (d[c], n));
     }
 
     // ---- meters + history

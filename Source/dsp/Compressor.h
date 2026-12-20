@@ -16,6 +16,8 @@ struct CompSettings
     float releaseMs = 150.0f;
     bool autoRelease = false;
     float stereoLink = 1.0f;     // 0..1
+
+    ST_EQUAL_IF_ALL_MEMBERS_ARE (CompSettings)
 };
 
 /** The six compression engines of ST DC, one class: detector -> gain computer -> ballistics, per sample, up to
@@ -41,6 +43,8 @@ public:
         their own previous gain. */
     void computeGain (const float* const* detector, int numCh, int n) noexcept;
     const float* getGainDb (int ch) const noexcept { return gains[(size_t) juce::jlimit (0, kMaxChannels - 1, ch)].data(); }
+    /** The same as a factor. */
+    const float* getGain (int ch) const noexcept { return factors[(size_t) juce::jlimit (0, kMaxChannels - 1, ch)].data(); }
 
     /** Static transfer: gain change (dB, <= 0) for a steady detector level `inDb`. Any thread. */
     static float staticGainDb (float inDb, const CompSettings&) noexcept;
@@ -62,7 +66,7 @@ private:
     std::array<float, kMaxChannels> meanSq {}, gr {}, grSlow {}, grOpto {}, prevGain { 1.0f, 1.0f };
     float optoMemory = 0.0f;
     float detectorDb = -120.0f;
-    std::array<std::vector<float>, kMaxChannels> gains;
+    std::array<std::vector<float>, kMaxChannels> gains, factors, levels;
 
     // derived per settings
     float attCoeff = 1.0f, relCoeff = 1.0f, rmsCoeff = 1.0f, rmsBlend = 0.0f;
@@ -71,7 +75,11 @@ private:
     bool feedback = false;
 
     float coeff (float ms) const noexcept;
-    float targetGr (float levelDb) const noexcept;
+    struct Ballistics;
+    Ballistics ballisticsOf (int channel, float optoSlowRel) const noexcept;
+    void keep (int channel, const Ballistics&) noexcept;
+    void computeForward (const float* const* detector, int numCh, int n) noexcept;
+    template <Algorithm a, int numCh> void computeFeedback (const float* const* detector, int n) noexcept;
 };
 
 } // namespace stdc

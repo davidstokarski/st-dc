@@ -16,6 +16,8 @@ struct EngineSettings
     float scHighPassHz = 20.0f;  // <= 20.5 = off
     bool externalSidechain = false;
     bool bypass = false;
+
+    ST_EQUAL_IF_ALL_MEMBERS_ARE (EngineSettings)
 };
 
 /** ST DC's whole signal path, independent of AudioProcessor (offline testable):
@@ -70,6 +72,7 @@ private:
     int frameLength = 192, frameCount = 0;
     float frameIn = 0.0f, frameOut = 0.0f, frameGr = 0.0f, frameDet = -120.0f;
 
+    void applySettings() noexcept;
     void updateSidechainFilter() noexcept;
 };
 

@@ -57,6 +57,8 @@ public:
 
     /** Highest detector level of the last block (dB), for the knee display. */
     float getDetectorDb() const noexcept { return detectorDb; }
+    /** True when the last computeGain() wrote identical gains/factors to channels 0 and 1. */
+    bool wasLinkedMono() const noexcept { return lastLinkedMono; }
 
 private:
     CompSettings settings;
@@ -66,12 +68,16 @@ private:
     std::array<float, kMaxChannels> meanSq {}, gr {}, grSlow {}, grOpto {}, prevGain { 1.0f, 1.0f };
     float optoMemory = 0.0f;
     float detectorDb = -120.0f;
+    bool lastLinkedMono = false;
     std::array<std::vector<float>, kMaxChannels> gains, factors, levels;
 
     // derived per settings
     float attCoeff = 1.0f, relCoeff = 1.0f, rmsCoeff = 1.0f, rmsBlend = 0.0f;
     float slowAttCoeff = 1.0f, slowRelCoeff = 1.0f, fastRelCoeff = 1.0f, optoFastRel = 1.0f, optoSlowAtt = 1.0f;
     float releaseRateDbPerSample = 0.0f;   // Punch VCA linear release
+    double attLog2 = 0.0;                  // std::log2 (1 - attCoeff) for Punch VCA programme-dependent attack
+    float attSmall = 0.0f, attBig = 0.0f;
+    st::dsp::BlockPolePlan rmsPlan;
     bool feedback = false;
 
     float coeff (float ms) const noexcept;

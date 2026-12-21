@@ -58,7 +58,8 @@ private:
     Saturator saturator;
     st::dsp::Oversampler oversampler;
     st::dsp::DelayLine dryDelay;
-    std::array<st::dsp::Biquad, 2> scFilter;   // 12 dB/oct x2 = 24 dB/oct side-chain high-pass
+    st::dsp::BlockSectionPlan scPlan;
+    std::array<st::dsp::Double2, 2> scS1 {}, scS2 {};   // 12 dB/oct x2 = 24 dB/oct side-chain high-pass (fused L1 tile)
     st::dsp::LinearSmoother inGain, outGain, makeup, mixAmount, bypassAmount;
 
     juce::AudioBuffer<float> dry, detector;

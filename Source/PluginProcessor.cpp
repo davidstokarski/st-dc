@@ -63,7 +63,7 @@ bool StDcProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void StDcProcessor::applyQualityChange()
 {
     const int q = juce::jlimit (0, 2, refs.quality.getInt());
-    if (! prepared || q == engine.getQuality()) return;
+    if (! prepared.load (std::memory_order_acquire) || q == engine.getQuality()) return;
     // re-preparing the colour stage allocates: never on the audio thread
     suspendProcessing (true);
     engine.setQuality (q);
@@ -106,29 +106,52 @@ void StDcProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     prepareShell (sampleRate);
     updateEngineSettings();
+    watcher.mark();
     engine.setQuality (juce::jlimit (0, 2, refs.quality.getInt()));
     engine.prepare (sampleRate, kChunk, juce::jlimit (1, 2, getMainBusNumOutputChannels()));
-    prepared = true;
+    prepared.store (true, std::memory_order_release);
     setLatencySamples (engine.getLatencySamples());
     juce::ignoreUnused (samplesPerBlock);
 }
 
 void StDcProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
-    juce::ScopedNoDenormals noDenormals;
+    st::dsp::FastNoDenormals noDenormals;
+    if (! prepared.load (std::memory_order_acquire)) return;
     const int total = buffer.getNumSamples();
+    if (total <= 0) return;
 
     auto main = getBusBuffer (buffer, false, 0);
     for (int c = getMainBusNumInputChannels(); c < main.getNumChannels(); ++c) main.clear (c, 0, total);
     const int channels = juce::jmin (2, main.getNumChannels());
     if (channels == 0) return;
 
-    // (a buffer that refers to the host's channels: no copy, no allocation)
-    const bool hasSc = getBusCount (true) > 1 && getChannelCountOfBus (true, 1) > 0;
-    auto sc = hasSc ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
+    auto sanitize = [] (float* p, int n) noexcept
+    {
+        st::dsp::Float4 acc = st::dsp::four (0.0f);
+        int i = 0;
+        for (; i + 4 <= n; i += 4) acc += st::dsp::load4 (p + i);
+        float sum = st::dsp::lane (acc, 0) + st::dsp::lane (acc, 1) + st::dsp::lane (acc, 2) + st::dsp::lane (acc, 3);
+        for (; i < n; ++i) sum += p[i];
+        if (! std::isfinite (sum))
+            for (int k = 0; k < n; ++k)
+                if (! std::isfinite (p[k])) p[k] = 0.0f;
+    };
+    for (int c = 0; c < channels; ++c) sanitize (main.getWritePointer (c), total);
+
+    auto sc = (getBusCount (true) > 1 && getChannelCountOfBus (true, 1) > 0)
+                  ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
+    const bool hasSc = sc.getNumChannels() > 0 && sc.getNumSamples() >= total;
+    if (hasSc)
+    {
+        const int scCh = juce::jmin (2, sc.getNumChannels());
+        for (int c = 0; c < scCh; ++c) sanitize (sc.getWritePointer (c), total);
+    }
 
     inputMeter.push (main.getArrayOfReadPointers(), channels, total);
     preAnalyzer.push (main.getArrayOfReadPointers(), channels, total);
+
+    if (watcher.take()) updateEngineSettings();
 
     for (int start = 0; start < total; start += kChunk)
     {
@@ -142,8 +165,6 @@ void StDcProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             float* sp[2] = { sc.getWritePointer (0, start), sc.getNumChannels() > 1 ? sc.getWritePointer (1, start) : nullptr };
             scChunk.setDataToReferTo (sp, juce::jmin (2, sc.getNumChannels()), n);
         }
-
-        updateEngineSettings();
         engine.process (chunk, hasSc ? &scChunk : nullptr, n);
     }
 

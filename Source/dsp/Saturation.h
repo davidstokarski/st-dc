@@ -4,12 +4,12 @@
 namespace stdc
 {
 
-/** Post-compression colour, run at the oversampled rate:
+/** Post-compression colour, run at the oversampled rate and made of the shell's analog parts (st_shell/dsp/Analog.h):
     1. engine colour: the harmonics that come with the selected engine, growing with gain reduction
        (y = x + c (f(x) - x), tiny at 0 dB GR),
-    2. Drive: the user's saturation, character Tube (asymmetric, even harmonics), Tape (soft, symmetric, HF
-       roll-off with drive) or Transformer (low end driven harder, then restored). The drive is normalised so a
-       -6 dBFS hit keeps its peak level: more drive = denser, louder body with held peaks.
+    2. Drive: the user's saturation, character Tube (a triode whose resting point moves: even harmonics that grow into
+       the note), Tape (magnetic coating: loud highs give way first) or Transformer (a core that the low end saturates).
+       The drive is normalised so a -6 dBFS hit keeps its peak level: more drive = denser, louder body with held peaks.
     A DC blocker follows (asymmetric curves add DC). Audio thread only after prepare(). */
 class Saturator
 {
@@ -32,8 +32,12 @@ public:
 private:
     static constexpr int kPiece = 128;   // samples worked on at a time
 
+    using Colour = st::dsp::analog::Colour;
     double fs = 48000.0;
-    st::dsp::OnePole tapeLp, xfmrPre, xfmrPost;
+    std::array<Colour, kMaxChannels> engineColour, driveColour;
+    Colour::Kind engineKind = Colour::Kind::soft;
+    bool engineRuns = false, driveRuns = false;
+    st::dsp::OnePole tapeLp;
     st::dsp::DcBlocker dc;
     float lastTapeHz = -1.0f;
     float lastDrive = -1.0f, cachedG = 1.0f, cachedNorm = 1.0f, cachedWet = 0.0f;

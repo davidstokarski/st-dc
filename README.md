@@ -40,8 +40,9 @@ at the top left of the level display.
   switch the engine but keep your settings). Automating the Drum Part parameter only switches the engine.
 - **Input, Threshold, Ratio, Knee, Range** — the threshold is also a handle on the level display.
 - **Attack, Release** with **Auto** release (programme-dependent: short hits recover fast, sustained compression slowly).
-- **Drive** with **Character** (Tube / Tape / Transformer): saturation after the compressor, on top of the colour
-  each engine brings by itself.
+- **Drive** with **Character** (Tube / Tape / Transformer): analog-modelled saturation after the compressor, on top
+  of the colour each engine brings by itself. Tube grows even harmonics into the note, Tape gives way at loud highs first, and
+  Transformer works hardest on the lows.
 - **Mix** (parallel compression, latency aligned), **Output** with **Auto Gain**.
 - **Link** (stereo link), **SC HPF** (side-chain high-pass, also a handle on the spectrum), **External** side-chain
   input.

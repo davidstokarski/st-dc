@@ -42,6 +42,9 @@ with them and writes them itself.
 - Other builds (Intel, Windows, Debug): values 1e-6, sound -60 dB RMS over the kept samples. The same code built for arm64 without fused
   multiply-add, which is how those round, is -69.7 dB off in one render (96 kHz) and -76.5 dB or less in the others.
 
+- Sound where the colour stage runs: it was rebuilt on analog models after 0.1.4, so there the renders are a reference for loudness only
+  (2 dB), and an open window must not change the sound. `default`, `dense` and `bypass` have no colour and are compared as before.
+
 If a new compiler breaks "identical" in *every* render, `default` included, by very little, build the tag `v0.1.4` with that
 compiler: if it differs in the same way, the sound engine hasn't changed.
 

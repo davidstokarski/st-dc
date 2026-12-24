@@ -1,40 +1,36 @@
 #pragma once
-#include "Display.h"
+#include "../PluginProcessor.h"
 
 namespace stdc
 {
 
-/** ST DC's module in the Drum Multiview (st::MultiView via StDcProcessor::createStripView):
-    the drum part (glyph, name, engine; click for a native menu to change it), a bypass switch, a live level / gain
-    reduction history with the threshold, a GR readout and Threshold / Ratio / Attack / Release / Mix / Output knobs.
-    Other ST plug-ins render it off screen and forward the mouse, so it is knobs and self-handled clicks only. */
-class DcStrip : public juce::Component, private juce::Timer
+/** ST DC's card in the Drum Multiview (st::MultiView via StDcProcessor::createStripView): the drum part in a ring that
+    shows the gain reduction. With more room the hits of the last seconds beside it, what is taken off each in purple, and
+    the threshold line, to drag when the card is open; the drum parts to pick from stand above its knobs. */
+class DcStrip : public st::CardView
 {
 public:
     explicit DcStrip (StDcProcessor&);
-    ~DcStrip() override;
 
-    static int widthFor (int height);
-    int getNumKnobs() const noexcept { return (int) knobs.size(); }
-    st::Knob* getKnob (int i) noexcept { return juce::isPositiveAndBelow (i, (int) knobs.size()) ? knobs[(size_t) i].get() : nullptr; }
-
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    void mouseDown (const juce::MouseEvent&) override;
-    void mouseMove (const juce::MouseEvent&) override;
+    /** Where a drum part's symbol is in the open card (to click it). */
+    juce::Point<float> getPartCentre (int role) const { return partArea (role, headingArea()).getCentre(); }
 
 private:
     StDcProcessor& proc;
-    st::HistoryReader reader;
-    st::SmoothScroll scroll;
-    HistoryRaster raster;
-    std::vector<std::unique_ptr<st::Knob>> knobs;
-    juce::Rectangle<int> partArea, historyArea, powerArea;
-    float gr = 0.0f;
+    st::card::History history;
+    mutable std::vector<float> level, change;
 
-    static int knobWidth (int height);
-    static int historyWidth (int height);
-    void timerCallback() override;
+    static constexpr float rangeDb = 46.0f;
+    static juce::Rectangle<float> hitsArea (juce::Rectangle<float> r) { return r.withTrimmedLeft (92.0f).withTrimmedRight (10.0f); }
+    static float yOf (float db, juce::Rectangle<float> r) { return r.getY() + r.getHeight() * (0.16f - 0.62f * db / rangeDb); }
+    juce::Rectangle<float> partArea (int role, juce::Rectangle<float> heading) const;
+    void paintPicture (juce::Graphics&, juce::Rectangle<float>, Mode) override;
+    void paintHeading (juce::Graphics&, juce::Rectangle<float>) override;
+    bool headingPressed (juce::Point<float>, juce::Rectangle<float>) override;
+    Heading getHeading() const override;
+    bool advance (double dt) override { return history.update (dt); }
+    std::vector<Handle> getHandles (juce::Rectangle<float>) const override;
+    std::vector<KnobSpec> getKnobs() const override;
 };
 
 } // namespace stdc

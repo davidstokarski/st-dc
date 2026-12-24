@@ -199,7 +199,12 @@ std::unique_ptr<juce::Component> StDcProcessor::createStripView()
 
 int StDcProcessor::getStripWidth (int height) const
 {
-    return stdc::DcStrip::widthFor (height);
+    return st::CardView::widthFor (height, 0.95f, 6);
+}
+
+st::InstanceRegistry::Card StDcProcessor::getCard() const
+{
+    return { "DC", "M3 7C3 5.4 5.7 4.3 9 4.3S15 5.4 15 7S12.3 9.7 9 9.7S3 8.6 3 7V12C3 13.6 5.7 14.7 9 14.7S15 13.6 15 12V7M5.5 1.5L8.5 6", juce::String ("drum compressor ") + stdc::getRoleInfo (getRole()).name + " " + stdc::getAlgorithmInfo ((int) getAlgorithm()).name };
 }
 
 juce::AudioProcessorEditor* StDcProcessor::createEditor()

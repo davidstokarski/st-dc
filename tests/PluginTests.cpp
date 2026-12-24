@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ui/Strip.h"
+#include <st_shell/testing/st_cards.h>
 #include "ui/Display.h"
 #include <st_shell/testing/st_test_app.h>
 #include <st_shell/testing/st_gestures.h>
@@ -446,9 +447,11 @@ static void testMultiView()
     check (! eqShown, "tracks without ST DC are not shown");
 
     auto* strip = dynamic_cast<DcStrip*> (mv->getModuleComponent (bus->getInstanceUid()));
-    check (strip != nullptr && strip->getNumKnobs() == 6, "ST DC module: six knobs");
+    if (strip != nullptr) mv->openCard (bus->getInstanceUid(), false);
+    check (strip != nullptr && strip->getNumKnobs() == 6 && strip->getMode() == st::CardView::Mode::open, "its card opens with six knobs");
     if (strip != nullptr)
     {
+        st::testing::checkCard (*bus, [] (bool ok, const juce::String& what) { check (ok, what); });
         auto* k = strip->getKnob (0);
         const float before = bus->param (ids::threshold).getValue();
         auto src = juce::Desktop::getInstance().getMainMouseSource();
@@ -463,6 +466,10 @@ static void testMultiView()
         for (int i = 1; i <= 10; ++i) k->mouseDrag (ev (c.translated (0.0f, -6.0f * (float) i), lb, true));
         k->mouseUp (ev (c.translated (0.0f, -60.0f), {}, true));
         check (bus->param (ids::threshold).getValue() > before + 0.05f, "editing the module edits that instance");
+        const int part = bus->getRole(), next = (part + 1) % kNumRoles;
+        st::testing::click (*strip, strip->getPartCentre (next));
+        check (bus->getRole() == next, "a click on a drum part picks it");
+        st::testing::click (*strip, strip->getPartCentre (part));
     }
 
     // pins are shared by every ST plug-in's multiview: a pinned drum track goes to the top here; a pinned track

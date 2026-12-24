@@ -41,7 +41,7 @@ void DcStrip::paintPicture (juce::Graphics& g, juce::Rectangle<float> r, Mode mo
         const float threshold = proc.param (ids::threshold).convertFrom0to1 (proc.param (ids::threshold).getValue()), y = juce::jmin (bottom, yOf (threshold, r));
         st::paint::fadedLine (g, { a.getX(), y }, { r.getRight() - (open ? 26.0f : 10.0f), y }, t.accent.withAlpha (0.7f), 1.1f, 0.1f);
         if (open) st::card::pill (g, { r.getRight() - 52.0f, y }, t.accent, true, true, activeHandle() == 0);
-        st::card::text (g, getRoleInfo (proc.getRole()).name, a.getX() - 1.0f, r.getBottom() - 9.0f, 12.0f, t.text);
+        if (a.getWidth() > 110.0f) st::card::text (g, getRoleInfo (proc.getRole()).name, a.getX() - 1.0f, r.getBottom() - 9.0f, 12.0f, t.text);
         st::card::text (g, st::card::signedText (reduction) + " dB", r.getRight() - (open ? 34.0f : 12.0f), r.getBottom() - 9.0f, 12.0f, live.interpolatedWith (juce::Colours::white, 0.35f),
                         juce::Justification::right);
     }

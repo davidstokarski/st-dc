@@ -11,8 +11,10 @@ plug-ins on those tracks.
 **Download (macOS, Apple Silicon + Intel):**
 [ST-DC-macOS.zip](https://github.com/davidstokarski/st-dc/releases/latest/download/ST-DC-macOS.zip) —
 copy `ST DC.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST DC.component` to `~/Library/Audio/Plug-Ins/Components/`.
+The same folders in `/Library`, for every user of the Mac, work too.
 The builds are ad-hoc signed; if macOS blocks them run
-`xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ST DC.vst3" ~/Library/Audio/Plug-Ins/Components/"ST DC.component"`.
+`sudo find /Library/Audio/Plug-Ins ~/Library/Audio/Plug-Ins -name "ST DC.*" -exec xattr -dr com.apple.quarantine {} +`.
+It asks for your Mac password, which stays invisible while you type.
 
 **Download (Windows, 64-bit):**
 [ST-DC-Windows.zip](https://github.com/davidstokarski/st-dc/releases/latest/download/ST-DC-Windows.zip).

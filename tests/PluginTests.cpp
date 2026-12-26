@@ -8,6 +8,7 @@
 #include "ui/Display.h"
 #include <st_shell/testing/st_test_app.h>
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_load.h>
 #if JUCE_MAC
  #include <AudioToolbox/AudioToolbox.h>
 #endif
@@ -631,6 +632,8 @@ static void testGestures()
 }
 
 int runStateCompat (int& numChecks, bool sideBySide);   // StateCompat.cpp
+int runPictureTests (int& numChecks);                   // PictureTests.cpp
+int runWindowTests (int& numChecks);
 
 static int runTests()
 {
@@ -645,6 +648,8 @@ static int runTests()
     testGestures();
     {
         int checks = 0;
+        failures += runPictureTests (checks);
+        failures += runWindowTests (checks);
         failures += runStateCompat (checks, false);
     }
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
@@ -790,6 +795,13 @@ int runVideoRender (int argc, char** argv);   // VideoRender.cpp
 int main (int argc, char** argv)
 {
     juce::StringArray args (argv + 1, argc - 1);
+    if (args.contains ("--load"))
+    {
+        // processor time while it plays, as a DAW's meter shows it (options: st_load.h)
+        juce::ScopedJuceInitialiser_GUI gui;
+        StDcProcessor p;
+        return st::runLoadTool (p, args);
+    }
     if (args.contains ("--video"))
         return runVideoRender (argc, argv);
     if (args.contains ("--snapshot"))
@@ -797,6 +809,15 @@ int main (int argc, char** argv)
         snapshotDir = juce::File (args[args.indexOf ("--snapshot") + 1]);
         juce::JUCEApplicationBase::createInstance = &createSnapshotApp;
         return st::runTestApp (argc, argv);
+    }
+    if (args.contains ("--pictures"))
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        StDcProcessor p;   // (sets the theme)
+        int checks = 0;
+        const int failed = runPictureTests (checks) + runWindowTests (checks);
+        std::cout << checks << " checks, " << failed << " failures\n";
+        return failed == 0 ? 0 : 1;
     }
     if (args.contains ("--state-compat"))
     {

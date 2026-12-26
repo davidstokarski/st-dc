@@ -3,7 +3,7 @@
 #   StDcPluginTests [--state-compat] [--snapshot <dir>] [--video <dir> [scene ...]]
 # Links the plugin's shared-code library, so it exercises the real processor.
 juce_add_console_app(StDcPluginTests PRODUCT_NAME "StDcPluginTests")
-target_sources(StDcPluginTests PRIVATE PluginTests.cpp StateCompat.cpp VideoRender.cpp)
+target_sources(StDcPluginTests PRIVATE PluginTests.cpp PictureTests.cpp StateCompat.cpp VideoRender.cpp)
 target_compile_features(StDcPluginTests PRIVATE cxx_std_20)
 target_link_libraries(StDcPluginTests PRIVATE STDC)
 target_include_directories(StDcPluginTests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../Source")

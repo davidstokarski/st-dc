@@ -1,7 +1,10 @@
 #include "Display.h"
+#include "PixelLines.h"
 
 namespace stdc
 {
+
+using pixels::clamp01;
 
 namespace
 {
@@ -22,441 +25,6 @@ namespace
         g.drawRoundedRectangle (r, rad, 1.45f);
         g.setColour (t.curve);
         g.fillRoundedRectangle (juce::Rectangle<float> (r.getWidth() * 0.36f, 1.6f).withCentre (r.getCentre()), 0.8f);
-    }
-
-    /** Where a component's top left falls between two device pixels, at `scale` device pixels to a px of its own. */
-    juce::Point<float> pixelPhase (const juce::Component& c, float scale)
-    {
-        auto* top = c.getTopLevelComponent();
-        const float own = juce::Component::getApproximateScaleFactorForComponent (&c);
-        if (top == nullptr || own <= 0.0f) return {};
-        const auto p = top->getLocalPoint (&c, juce::Point<float>()) * (scale / own);
-        auto part = [] (float v) { const float f = std::round ((v - std::floor (v)) * 16.0f) / 16.0f; return f >= 1.0f ? 0.0f : f; };
-        return { part (p.x), part (p.y) };
-    }
-
-    float clamp01 (float v) noexcept { return juce::jmin (1.0f, juce::jmax (0.0f, v)); }
-
-    /** An opaque colour laid over a premultiplied pixel with opacity `a` (0..256); two channels at a time. */
-    inline void blend (juce::uint32& p, juce::uint32 colour, juce::uint32 a) noexcept
-    {
-        constexpr juce::uint32 odd = 0x00ff00ffu, half = 0x00800080u;
-        const juce::uint32 keep = 256u - a;
-        p = ((((colour & odd) * a + (p & odd) * keep + half) >> 8) & odd)
-          | (((((colour >> 8) & odd) * a + ((p >> 8) & odd) * keep + half)) & ~odd);
-    }
-
-    /** Draws a line given as one y per pixel column (premultiplied ARGB, all in image px). `across` = its opacity per
-        column, `down` = per row (or none). */
-    void strokeColumns (juce::Image::BitmapData& bd, const std::vector<float>& y, float width, juce::Colour colour, float alpha,
-                        const std::vector<float>& across, const std::vector<float>* down = nullptr)
-    {
-        const int w = bd.width, h = bd.height;
-        const float half = 0.5f * width, full = juce::jmin (1.0f, 2.0f * half), beside = juce::jlimit (0.0f, 1.0f, half - 0.5f);
-        const juce::uint32 ink = colour.getARGB() | 0xff000000u;
-        const int rowStep = bd.lineStride / 4;
-        auto at = [&] (int x) { return y[(size_t) juce::jlimit (0, w - 1, x)]; };
-
-        // how far the line runs up or down within a column
-        struct Span
-        {
-            float centre, reach, weight;   // weight: 0 = level, 1 = steep
-            float cover (float yy) const noexcept { return weight * clamp01 (reach + 0.5f - std::abs (yy - centre)); }
-        };
-        auto span = [&] (int x)
-        {
-            const float y1 = at (x), y0 = 0.5f * (at (x - 1) + y1), y2 = 0.5f * (y1 + at (x + 1));   // halfway to its neighbours
-            const float lo = juce::jmin (y0, y1, y2), hi = juce::jmax (y0, y1, y2);
-            return Span { 0.5f * (lo + hi), 0.5f * (hi - lo), clamp01 (0.5f * (hi - lo) - 0.5f) };
-        };
-
-        Span left = span (0), here = left;
-        for (int x = 0; x < w; ++x)
-        {
-            const auto right = span (x + 1);
-            const auto i = (size_t) x;
-            const float a = alpha * across[i];
-            if (a >= 0.003f)
-            {
-                const float yc = here.centre, stretch = std::sqrt (1.0f + 4.0f * here.reach * here.reach);
-                const float reach = juce::jmin ((half + 0.5f) * stretch, half + 0.5f + here.reach);
-                float top = yc - reach, bottom = yc + reach;
-                // a steep stretch in the next column is wider than that column: it covers part of this one
-                const bool steep = beside > 0.0f && (left.weight > 0.0f || right.weight > 0.0f);
-                if (steep)
-                    for (const auto& n : { left, right })
-                        if (n.weight > 0.0f) { top = juce::jmin (top, n.centre - n.reach - 0.5f); bottom = juce::jmax (bottom, n.centre + n.reach + 0.5f); }
-
-                const int y0 = juce::jlimit (0, h - 1, (int) std::floor (top - 0.5f)), y1 = juce::jmin (h - 1, (int) std::ceil (bottom - 0.5f));
-                if (down != nullptr && (*down)[(size_t) y0] <= 0.0f) { left = here; here = right; continue; }   // faded out from here down
-                const float perRow = 1.0f / stretch, strength = 256.0f * a;
-                auto* px = reinterpret_cast<juce::uint32*> (bd.getPixelPointer (x, y0));
-                for (int row = y0; row <= y1; ++row, px += rowStep)
-                {
-                    const float yy = (float) row + 0.5f, off = std::abs (yy - yc);
-                    float cover = juce::jmin (full, half + 0.5f - off * perRow, reach - off);
-                    if (steep) cover = juce::jmax (cover, beside * juce::jmax (left.cover (yy), right.cover (yy)));
-                    if (down != nullptr) cover *= (*down)[(size_t) row];
-                    if (cover > 0.0f) blend (*px, ink, (juce::uint32) (strength * cover + 0.5f));
-                }
-            }
-            left = here;
-            here = right;
-        }
-    }
-}
-
-//==============================================================================
-bool HistoryRaster::Layout::operator== (const Layout& o) const noexcept
-{
-    auto same = [] (float a, float b) { return juce::exactlyEqual (a, b); };
-    return area == o.area && same (zeroY, o.zeroY) && same (pxPerDb, o.pxPerDb) && same (threadFloor, o.threadFloor)
-        && same (fadeFrom, o.fadeFrom) && same (fadeTo, o.fadeTo) && same (bodyTop, o.bodyTop) && same (bodyBottom, o.bodyBottom)
-        && same (gainDepth, o.gainDepth) && same (leftFade, o.leftFade) && same (rightFade, o.rightFade) && same (unit, o.unit)
-        && same (columnPx, o.columnPx) && outputThreads == o.outputThreads && gainThreads == o.gainThreads
-        && same (gridStepDb, o.gridStepDb) && same (rangeDb, o.rangeDb);
-}
-
-void HistoryRaster::set (const st::HistoryReader& r, double pos, double fpp, const Layout& l)
-{
-    if (reader == &r && juce::exactlyEqual (pos, position) && juce::exactlyEqual (fpp, framesPerPixel) && l == layout) return;
-    const bool moved = l.area != layout.area;
-    reader = &r;
-    position = pos;
-    framesPerPixel = fpp;
-    layout = l;
-    if (moved) image = {};
-    dirty = true;
-}
-
-void HistoryRaster::prepare (juce::Graphics& g, const juce::Component& owner)
-{
-    const float wanted = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    const auto where = pixelPhase (owner, wanted);
-    if (image.isNull() || std::abs (wanted - scale) > 0.001f || where != phase)
-    {
-        scale = wanted;
-        phase = where;
-        const auto device = (layout.area * scale + phase).getSmallestIntegerContainer();
-        origin = device.getPosition();
-        const int w = juce::jmax (1, device.getWidth()), h = juce::jmax (1, device.getHeight());
-        if (image.isNull() || image.getWidth() != w || image.getHeight() != h) image = juce::Image (juce::Image::ARGB, w, h, false);
-        for (auto* v : { &in, &out, &gain, &presence, &edge, &gridEdge, &softIn, &softGain, &line, &glowRow[0], &glowRow[1] })
-            v->assign ((size_t) w, 0.0f);
-        rowFade.resize ((size_t) h);
-        glowCell = 3.0f * layout.unit * scale;   // the glow is blurred by two of these
-        glowW = (int) std::ceil ((float) w / glowCell) + 1;
-        dirty = true;
-    }
-    if (dirty) render();
-    dirty = false;
-}
-
-void HistoryRaster::draw (juce::Graphics& g, const juce::Component& owner)
-{
-    if (reader == nullptr || layout.area.isEmpty()) return;
-    prepare (g, owner);
-    juce::Graphics::ScopedSaveState state (g);
-    g.addTransform (juce::AffineTransform::translation ((float) origin.x - phase.x, (float) origin.y - phase.y).scaled (1.0f / scale));
-    g.setOpacity (1.0f);
-    g.drawImageAt (image, 0, 0);
-}
-
-void HistoryRaster::drawSoft (juce::Graphics& g, const juce::Component& owner)
-{
-    if (reader == nullptr || layout.area.isEmpty()) return;
-    prepare (g, owner);
-
-    // blocks of about 4 px, only those in the clip
-    const int f = juce::jmax (2, juce::roundToInt (4.0f * scale));
-    const auto clip = (g.getClipBounds().toFloat() * scale + phase).getSmallestIntegerContainer().translated (-origin.x, -origin.y);
-    const int bx0 = juce::jmax (0, clip.getX() / f - 1), by0 = juce::jmax (0, clip.getY() / f - 1);
-    const int bx1 = juce::jmin (image.getWidth() / f, clip.getRight() / f + 2), by1 = juce::jmin (image.getHeight() / f, clip.getBottom() / f + 2);
-    if (bx1 <= bx0 || by1 <= by0) return;
-
-    juce::Image small (juce::Image::ARGB, bx1 - bx0, by1 - by0, false, juce::SoftwareImageType());
-    {
-        const juce::Image::BitmapData src (image, juce::Image::BitmapData::readOnly);
-        juce::Image::BitmapData dst (small, juce::Image::BitmapData::writeOnly);
-        std::vector<juce::uint32> sums ((size_t) (bx1 - bx0) * 4);
-        const auto area = (juce::uint32) (f * f);
-        for (int by = by0; by < by1; ++by)
-        {
-            std::fill (sums.begin(), sums.end(), 0u);
-            for (int y = by * f; y < (by + 1) * f; ++y)
-            {
-                const auto* p = src.getPixelPointer (bx0 * f, y);
-                for (auto* s = sums.data(); s != sums.data() + sums.size(); s += 4)
-                    for (int i = 0; i < f; ++i, p += 4)
-                        for (int c = 0; c < 4; ++c) s[c] += p[c];
-            }
-            auto* d = dst.getLinePointer (by - by0);
-            for (size_t i = 0; i < sums.size(); ++i) d[i] = (juce::uint8) (sums[i] / area);
-        }
-    }
-    g.setOpacity (1.0f);
-    g.drawImageTransformed (small, juce::AffineTransform::translation ((float) bx0, (float) by0).scaled ((float) f)
-                                       .translated ((float) origin.x - phase.x, (float) origin.y - phase.y).scaled (1.0f / scale));
-}
-
-bool HistoryRaster::sample()
-{
-    const int w = image.getWidth();
-    const auto& a = layout.area;
-    const float lowest = (layout.fadeTo + 4.0f - layout.zeroY) / layout.pxPerDb;   // below the fade, so silence shows nothing
-    points.clear();
-
-    // whole frames to a point, and points at multiples of that (absolute index): the shape never shimmers as it scrolls
-    const int64_t per = juce::jmax ((int64_t) 1, (int64_t) std::llround (framesPerPixel * (double) layout.columnPx));
-    const int64_t newest = juce::jmin ((int64_t) reader->end() - 1, (int64_t) std::floor (position));
-    const int64_t oldest = (int64_t) std::floor (position - (double) a.getWidth() * framesPerPixel);
-    const int64_t b1 = newest / per;
-    const int64_t b0 = juce::jmax (((int64_t) reader->begin() + per - 1) / per, juce::jmax ((int64_t) 0, oldest) / per - 2);
-    if (reader->size() >= 2 && newest >= (int64_t) reader->begin())
-        for (int64_t b = b0; b <= b1; ++b)
-        {
-            st::LevelHistory::Frame agg;
-            for (int64_t f = b * per; f < (b + 1) * per && f <= newest; ++f)
-            {
-                const auto& x = reader->at ((uint32_t) f);
-                agg.inDb = juce::jmax (agg.inDb, x.inDb);
-                agg.outDb = juce::jmax (agg.outDb, x.outDb);
-                agg.grDb = st::LevelHistory::strongerGain (agg.grDb, x.grDb);
-            }
-            auto yOf = [&] (float down) { return toImageY (layout.zeroY + down * layout.pxPerDb); };
-            points.push_back ({ yOf (juce::jlimit (0.0f, lowest, -agg.inDb)), yOf (juce::jlimit (0.0f, lowest, -agg.outDb)),
-                                yOf (juce::jlimit (0.0f, layout.rangeDb, std::abs (agg.grDb))) });
-        }
-    const bool any = points.size() >= 2;
-    const size_t n = points.size();
-
-    // a soft curve through the points that never overshoots them (monotone cubic)
-    slopes.assign (n, {});
-    for (size_t i = 1; i + 1 < n; ++i)
-        for (auto m : { &Point::in, &Point::out, &Point::gain })
-        {
-            const float d0 = points[i].*m - points[i - 1].*m, d1 = points[i + 1].*m - points[i].*m;
-            slopes[i].*m = d0 * d1 > 0.0f ? 2.0f * d0 * d1 / (d0 + d1) : 0.0f;
-        }
-
-    const float right = a.getRight(), pxPerPoint = (float) ((double) per / framesPerPixel);
-    const float none = toImageY (layout.zeroY + lowest * layout.pxPerDb), zero = toImageY (layout.zeroY), opens = 3.2f * layout.unit * scale;
-    for (int x = 0; x < w; ++x)
-    {
-        const auto i = (size_t) x;
-        const float px = ((float) (origin.x + x) + 0.5f - phase.x) / scale;
-        gridEdge[i] = juce::jmin (clamp01 ((px - a.getX()) / layout.leftFade), clamp01 ((right - px) / layout.rightFade));
-        if (! any)
-        {
-            in[i] = out[i] = none;
-            gain[i] = zero;
-            presence[i] = edge[i] = 0.0f;
-            continue;
-        }
-        const double frame = position - (double) (right - px) * framesPerPixel;
-        const float u = (float) (frame / (double) per - 0.5 - (double) b0);
-        const float c = juce::jlimit (0.0f, (float) (n - 1), u);
-        const size_t k = juce::jmin ((size_t) c, n - 2);
-        const float s = c - (float) k, s2 = s * s, s3 = s2 * s;
-        const float h0 = 2.0f * s3 - 3.0f * s2 + 1.0f, h1 = s3 - 2.0f * s2 + s, h2 = 1.0f - h0, h3 = s3 - s2;
-        auto at = [&] (float Point::* m) { return h0 * points[k].*m + h1 * slopes[k].*m + h2 * points[k + 1].*m + h3 * slopes[k + 1].*m; };
-        in[i] = at (&Point::in);
-        out[i] = at (&Point::out);
-        gain[i] = at (&Point::gain);
-        const float p = clamp01 ((gain[i] - zero) / opens);   // glow and threads open up with the reduction; the line itself rests on 0 dB
-        presence[i] = p * p * (3.0f - 2.0f * p);
-        edge[i] = gridEdge[i] * clamp01 (u * pxPerPoint / 30.0f);   // eases in where a fresh history starts
-    }
-
-    // each column shows the stretch of the line halfway to its neighbours: centre it on that, so steep edges end where they should
-    for (auto* v : { &in, &out, &gain })
-    {
-        float before = v->front();
-        for (size_t i = 0; i < v->size(); ++i)
-        {
-            const float here = (*v)[i], after = (*v)[juce::jmin (i + 1, v->size() - 1)];
-            (*v)[i] = 0.25f * (before + after) + 0.5f * here;
-            before = here;
-        }
-    }
-    return any;
-}
-
-float HistoryRaster::levelFade (float imageY) const noexcept
-{
-    const float y = (imageY - phase.y + (float) origin.y) / scale;
-    return clamp01 ((layout.fadeTo - y) / (layout.fadeTo - layout.fadeFrom));
-}
-
-void HistoryRaster::renderGlow()
-{
-    const int w = image.getWidth();
-    const float deepest = *std::max_element (gain.begin(), gain.end());
-    glowH = juce::jlimit (1, (int) std::ceil ((float) image.getHeight() / glowCell) + 1, (int) std::ceil (deepest / glowCell) + 7);
-    const auto cells = (size_t) glowW * (size_t) glowH;
-    glow.assign (cells, 0.0f);
-    glowScratch.resize (cells);
-
-    // a wide stroke along the line at low resolution ...
-    auto column = [&] (int c) { return (size_t) juce::jlimit (0, w - 1, (int) (((float) c + 0.5f) * glowCell)); };
-    for (int c = 0; c < glowW; ++c)
-    {
-        const float yc = gain[column (c)] / glowCell, half0 = 0.5f * (yc + gain[column (c - 1)] / glowCell), half1 = 0.5f * (yc + gain[column (c + 1)] / glowCell);
-        const float lo = juce::jmin (yc, half0, half1) - 1.5f, hi = juce::jmax (yc, half0, half1) + 1.5f;   // the stretch of the line in this column
-        const float stretch = std::sqrt (1.0f + juce::square (half1 - half0)), strength = 0.3f * presence[column (c)];
-        for (int y = juce::jmax (0, (int) (lo - 0.5f)); y <= juce::jmin (glowH - 1, (int) (hi + 0.5f)); ++y)
-        {
-            const float at = (float) y + 0.5f;
-            glow[(size_t) y * (size_t) glowW + (size_t) c] = strength * clamp01 (juce::jmin (1.5f - std::abs (at - yc) / stretch, at - lo, hi - at));
-        }
-    }
-
-    // ... blurred with two boxes of five cells
-    constexpr int r = 2;
-    constexpr float share = 1.0f / (float) (2 * r + 1);
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        for (int y = 0; y < glowH; ++y)
-        {
-            const float* s = &glow[(size_t) y * (size_t) glowW];
-            float* d = &glowScratch[(size_t) y * (size_t) glowW];
-            for (int x = 0; x < glowW; ++x)
-            {
-                float sum = 0.0f;
-                for (int k = -r; k <= r; ++k) sum += s[juce::jlimit (0, glowW - 1, x + k)];
-                d[x] = sum * share;
-            }
-        }
-        std::fill (glow.begin(), glow.end(), 0.0f);
-        for (int y = 0; y < glowH; ++y)
-            for (int k = juce::jmax (0, y - r); k <= juce::jmin (glowH - 1, y + r); ++k)
-            {
-                const float* s = &glowScratch[(size_t) k * (size_t) glowW];
-                float* d = &glow[(size_t) y * (size_t) glowW];
-                for (int x = 0; x < glowW; ++x) d[x] += s[x] * share;
-            }
-    }
-}
-
-void HistoryRaster::render()
-{
-    const auto& t = st::Theme::get();
-    const int w = image.getWidth(), h = image.getHeight();
-    const bool any = sample();
-    const float zero = toImageY (layout.zeroY);
-
-    // a steep edge crosses several rows within one column: spread it over as many
-    auto softness = [w] (const std::vector<float>& y, std::vector<float>& s)
-    {
-        for (int x = 0; x < w; ++x)
-            s[(size_t) x] = 1.0f / juce::jmax (1.0f, 0.5f * std::abs (y[(size_t) juce::jmin (w - 1, x + 1)] - y[(size_t) juce::jmax (0, x - 1)]));
-    };
-    for (int y = 0; y < h; ++y) rowFade[(size_t) y] = levelFade ((float) y + 0.5f);
-    softness (in, softIn);
-    softness (gain, softGain);
-    constexpr int block = 32;   // columns
-    bodyStart.assign ((size_t) (w / block + 1), (float) h);
-    for (int x = 0; x < w; ++x)   // where the input body begins in each block
-        bodyStart[(size_t) (x / block)] = juce::jmin (bodyStart[(size_t) (x / block)], in[(size_t) x] - 0.5f / softIn[(size_t) x]);
-    glowH = 0;
-    if (any) renderGlow();
-    const int glowEnd = juce::jmin (h, (int) ((float) glowH * glowCell));
-
-    juce::Image::BitmapData bd (image, juce::Image::BitmapData::writeOnly);
-    const auto body = t.textFaint, purple = style::grColour();
-    const float br = body.getFloatRed(), bg = body.getFloatGreen(), bb = body.getFloatBlue();
-    const float pr = purple.getFloatRed(), pg = purple.getFloatGreen(), pb = purple.getFloatBlue();
-    const float bodyTop = toImageY (layout.bodyTop), bodyBottom = toImageY (layout.bodyBottom), depth = layout.gainDepth * scale;
-    const float gridHalf = 0.5f * layout.unit * scale;
-    int rowHeld[2] = { -1, -1 };
-
-    // one glow row stretched to the full width
-    auto stretchRow = [&] (int slot, int row)
-    {
-        if (rowHeld[slot] == row) return;
-        rowHeld[slot] = row;
-        const float* s = &glow[(size_t) juce::jlimit (0, glowH - 1, row) * (size_t) glowW];
-        float* d = glowRow[slot].data();
-        const float step = 1.0f / glowCell;
-        for (int x = 0; x < w; ++x)
-        {
-            const float c = juce::jmax (0.0f, ((float) x + 0.5f) * step - 0.5f);
-            const int i = juce::jmin (glowW - 2, (int) c);
-            d[x] = s[i] + (s[i + 1] - s[i]) * (c - (float) i);
-        }
-    };
-
-    for (int y = 0; y < h; ++y)
-    {
-        const float yy = (float) y + 0.5f;
-        float grid = 0.0f;
-        if (layout.gridStepDb > 0.0f)
-            for (float db = 0.0f; db < layout.rangeDb - 0.1f; db += layout.gridStepDb)
-                grid = juce::jmax (grid, (db > 0.0f ? 0.035f : 0.12f) * clamp01 (gridHalf + 0.5f - std::abs (yy - toImageY (layout.zeroY + db * layout.pxPerDb))));
-        const float bodyAlpha = rowFade[(size_t) y] * juce::jmap (clamp01 ((yy - bodyTop) / (bodyBottom - bodyTop)), 0.30f, 0.05f);
-        const float gainAlpha = juce::jmap (clamp01 ((yy - zero) / depth), 0.20f, 0.06f) * clamp01 (yy - zero + 0.5f);
-
-        auto* px = reinterpret_cast<juce::uint32*> (bd.getLinePointer (y));   // premultiplied 0xAARRGGBB, JUCE's layout on macOS and Windows
-        const float *pin = in.data(), *sin = softIn.data(), *e = edge.data(), *ge = gridEdge.data();
-        auto pack = [] (float a, float r, float g, float b)
-        {
-            return ((juce::uint32) (int) (a * 255.0f + 0.5f) << 24) | ((juce::uint32) (int) (r * 255.0f + 0.5f) << 16)
-                 | ((juce::uint32) (int) (g * 255.0f + 0.5f) << 8) | (juce::uint32) (int) (b * 255.0f + 0.5f);
-        };
-        if (y >= glowEnd)
-        {
-            for (int from = 0; from < w; from += block)
-            {
-                const int to = juce::jmin (w, from + block);
-                if (grid <= 0.0f && (bodyAlpha <= 0.0f || yy <= bodyStart[(size_t) (from / block)]))   // nothing here: most of the picture
-                {
-                    std::fill (px + from, px + to, 0u);
-                    continue;
-                }
-                for (int x = from; x < to; ++x)
-                {
-                    const float c = clamp01 ((yy - pin[x]) * sin[x] + 0.5f) * bodyAlpha * e[x], l = grid * ge[x] * (1.0f - c);
-                    px[x] = pack (l + c, l + br * c, l + bg * c, l + bb * c);
-                }
-            }
-            continue;
-        }
-
-        const float row = juce::jmax (0.0f, yy / glowCell - 0.5f), mix = row - std::floor (row);
-        const int r0 = (int) row;
-        stretchRow (r0 & 1, r0);
-        stretchRow ((r0 + 1) & 1, r0 + 1);
-        const float *g0 = glowRow[r0 & 1].data(), *g1 = glowRow[(r0 + 1) & 1].data(), *pga = gain.data(), *sga = softGain.data(), *pre = presence.data();
-        for (int x = 0; x < w; ++x)
-        {
-            const float c = clamp01 ((yy - pin[x]) * sin[x] + 0.5f) * bodyAlpha * e[x], l = grid * ge[x] * (1.0f - c);
-            const float fill = clamp01 ((pga[x] - yy) * sga[x] + 0.5f) * gainAlpha * pre[x], shine = g0[x] + (g1[x] - g0[x]) * mix;
-            const float p = (fill + shine - fill * shine) * e[x], k = 1.0f - p;
-            px[x] = pack ((l + c) * k + p, (l + br * c) * k + pr * p, (l + bg * c) * k + pg * p, (l + bb * c) * k + pb * p);
-        }
-    }
-    if (! any) return;
-
-    const float fine = layout.unit * scale;
-    for (size_t x = 0; x < edge.size(); ++x) presence[x] *= edge[x];
-    strokeColumns (bd, in, fine, t.spectrum, 0.28f, edge, &rowFade);
-
-    const float floorY = toImageY (layout.threadFloor);
-    static constexpr float outAlpha[] = { 0.75f, 0.22f, 0.16f, 0.11f, 0.08f, 0.05f };
-    strokeColumns (bd, out, 1.5f * fine, t.spectrum, outAlpha[0], edge, &rowFade);
-    for (int k = 1; k <= layout.outputThreads; ++k)
-    {
-        const float pos = 5.0f * (float) k / (float) layout.outputThreads, lean = 0.1f * pos;
-        for (size_t x = 0; x < out.size(); ++x) line[x] = out[x] + (floorY - out[x]) * lean;
-        strokeColumns (bd, line, fine, t.spectrum, outAlpha[juce::jlimit (1, 5, juce::roundToInt (pos))], edge, &rowFade);
-    }
-
-    strokeColumns (bd, gain, 1.8f * fine, purple, 1.0f, edge);
-    for (int k = 1; k <= layout.gainThreads; ++k)
-    {
-        const float part = (float) k / (float) (layout.gainThreads + 1);
-        for (size_t x = 0; x < gain.size(); ++x) line[x] = gain[x] + (zero - gain[x]) * part;
-        strokeColumns (bd, line, fine, purple, 0.4f - 0.3f * part, presence);
     }
 }
 
@@ -507,30 +75,42 @@ HistoryView::HistoryView (StDcProcessor& p) : proc (p), reader (p.getEngine().hi
                 + st::platform::kCmdKey + "-click resets.");
 }
 
-void HistoryView::repaintPlot()
-{
-    repaint (getLocalBounds().withWidth ((int) std::ceil (liveX) + 1));   // the numbers beside it stay as they are
-}
-
 void HistoryView::tick (double dt)
 {
     reader.update();
-    const double before = scroll.getPosition();
-    bool changed = std::abs (scroll.update (dt, reader.end(), reader.getFrameRate()) - before) > 1.0e-3 || dragging;
+    scroll.update (dt, reader.end(), reader.getFrameRate());
 
     const float th = threshold();
     const bool first = shownEngine < 0;
+    const auto lineBefore = thresholdArea();
     lit.setTarget (hoverHandle || dragging ? 1.0f : 0.0f);
     valueAbove.setTarget (dbToY (th) + valueFromPill + 5.0f > plotTop + plotHeight + 8.0f ? 1.0f : 0.0f);
     if (first) valueAbove.snap (valueAbove.target);
-    changed |= lit.tick (dt, 18.0f);
-    changed |= valueAbove.tick (dt, 18.0f);
-
-    const int engine = (int) proc.getAlgorithm();
-    changed |= ! juce::exactlyEqual (th, shownThreshold) || engine != shownEngine;
+    bool line = lit.tick (dt, 18.0f);
+    line |= valueAbove.tick (dt, 18.0f);
+    line |= ! juce::exactlyEqual (th, shownThreshold);
     shownThreshold = th;
-    shownEngine = engine;
-    if (changed) repaintPlot();
+
+    // One area for everything: several small ones cost more to paint than the one around them.
+    auto changed = line ? lineBefore.getUnion (thresholdArea()) : juce::Rectangle<int>();
+    if (const int engine = (int) proc.getAlgorithm(); engine != shownEngine)
+    {
+        shownEngine = engine;
+        changed = changed.getUnion (getLocalBounds().withHeight ((int) std::ceil (chipY + chipHeight) + 2).withWidth ((int) liveX));
+    }
+    if (updateRaster())      // (a history without levels scrolls, but nothing is seen of that)
+    {
+        ++pictures;
+        changed = changed.getUnion (raster.getChangedArea());
+    }
+    if (! changed.isEmpty()) repaint (changed);
+}
+
+/** The line, its handle and value at the threshold drawn last. */
+juce::Rectangle<int> HistoryView::thresholdArea() const
+{
+    const int y = juce::roundToInt (dbToY (shownThreshold)), above = valueAbove > 0.01f ? 32 : 20;
+    return { 0, y - above, (int) std::ceil (liveX) + 1, above + 32 };
 }
 
 float HistoryView::threshold() const { return proc.apvts.getRawParameterValue (ids::threshold)->load(); }
@@ -550,10 +130,12 @@ juce::Rectangle<float> HistoryView::handleBounds() const
     return juce::Rectangle<float> (pillWidth, pillHeight).withCentre ({ x, y });
 }
 
-void HistoryView::updateRaster()
+int HistoryView::getLevelsBottom() noexcept { return (int) (plotTop + plotHeight) + 2; }
+
+bool HistoryView::updateRaster()
 {
     HistoryRaster::Layout l;
-    l.area = { 0.0f, 0.0f, liveX, plotTop + plotHeight + 2.0f };
+    l.area = { 0.0f, 0.0f, liveX, (float) getLevelsBottom() };
     l.zeroY = plotTop;
     l.pxPerDb = plotHeight / rangeDb;
     l.threadFloor = l.fadeTo = l.bodyBottom = plotTop + plotHeight;
@@ -565,7 +147,8 @@ void HistoryView::updateRaster()
     l.unit = lineUnit;
     l.gridStepDb = gridStep();
     l.rangeDb = rangeDb;
-    raster.set (reader, scroll.getPosition(), juce::jmax (0.05, (double) seconds * reader.getFrameRate() / (double) liveX), l);
+    l.gain = style::grColour();
+    return raster.set (reader, scroll.getPosition(), juce::jmax (0.05, (double) seconds * reader.getFrameRate() / (double) liveX), l);
 }
 
 void HistoryView::paintScene (juce::Graphics& g)
@@ -579,16 +162,26 @@ void HistoryView::paint (juce::Graphics& g)
     updateRaster();
     raster.draw (g, *this);
 
-    // the dB scale beside the live edge
-    if (g.getClipBounds().getRight() > (int) liveX + 4)
-    {
-        g.setFont (st::fonts::medium (11.6f));
-        g.setColour (st::Theme::get().textFaint);
-        for (float db = -gridStep(); db > -rangeDb + 0.1f; db -= gridStep())
-            g.drawText (juce::String ((int) db), juce::Rectangle<float> (liveX, dbToY (db) - 8.0f, scaleRight - liveX, 16.0f), juce::Justification::centredRight, false);
-    }
-    paintEngine (g);
-    paintThreshold (g);
+    const auto clip = g.getClipBounds();
+    const juce::Rectangle<int> scaleArea ((int) liveX, 0, (int) std::ceil (scaleRight - liveX) + 1, getHeight());
+    if (clip.intersects (scaleArea)) stillScale.draw (g, *this, scaleArea, { rangeDb }, [this] (juce::Graphics& p) { paintScale (p); });
+
+    layoutChip();
+    if (const auto area = chip.expanded (1.0f).getSmallestIntegerContainer(); clip.intersects (area))
+        stillEngine.draw (g, *this, area, chipEngine, [this] (juce::Graphics& p) { paintEngine (p); });
+
+    shownThreshold = threshold();
+    if (const auto area = thresholdArea(); clip.intersects (area))
+        stillThreshold.draw (g, *this, area, { shownThreshold, rangeDb, lit.current, valueAbove.current }, [this] (juce::Graphics& p) { paintThreshold (p); });
+}
+
+/** The dB scale beside the live edge. */
+void HistoryView::paintScale (juce::Graphics& g)
+{
+    g.setFont (st::fonts::medium (11.6f));
+    g.setColour (st::Theme::get().textFaint);
+    for (float db = -gridStep(); db > -rangeDb + 0.1f; db -= gridStep())
+        g.drawText (juce::String ((int) db), juce::Rectangle<float> (liveX, dbToY (db) - 8.0f, scaleRight - liveX, 16.0f), juce::Justification::centredRight, false);
 }
 
 void HistoryView::paintThreshold (juce::Graphics& g)
@@ -613,24 +206,41 @@ void HistoryView::paintThreshold (juce::Graphics& g)
     if (valueAbove > 0.01f) value.draw (g, x, y - valueFromPill, valueInk, valueAbove);
 }
 
+namespace
+{
+    constexpr float chipPad = 11.2f, chipGap = 8.4f;
+    juce::Font chipNameFont()  { return st::fonts::semibold (13.6f); }
+    juce::Font chipAboutFont() { return st::fonts::medium (12.6f); }
+}
+
+/** The chip is as wide as the engine's name and character. */
+void HistoryView::layoutChip()
+{
+    const int engine = (int) proc.getAlgorithm();
+    if (engine == chipEngine) return;
+    chipEngine = engine;
+    const auto& info = getAlgorithmInfo (engine);
+    chipNameWidth = st::fonts::stringWidth (chipNameFont(), info.name);
+    chipAboutWidth = st::fonts::stringWidth (chipAboutFont(), info.character);
+    chip = { chipX, chipY, 2.0f * chipPad + chipNameWidth + chipGap + chipAboutWidth, chipHeight };
+}
+
 void HistoryView::paintEngine (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
-    const auto& info = getAlgorithmInfo ((int) proc.getAlgorithm());
+    const auto& info = getAlgorithmInfo (chipEngine);
     const juce::String name (info.name), about (info.character);
-    const auto nameFont = st::fonts::semibold (13.6f), aboutFont = st::fonts::medium (12.6f);
-    constexpr float pad = 11.2f, gap = 8.4f;
-    const float nameW = st::fonts::stringWidth (nameFont, name), aboutW = st::fonts::stringWidth (aboutFont, about);
-    const juce::Rectangle<float> chip (chipX, chipY, 2.0f * pad + nameW + gap + aboutW, chipHeight);
+    constexpr float pad = chipPad, gap = chipGap;
+    const float nameW = chipNameWidth, aboutW = chipAboutWidth;
 
     g.setColour (t.bg1.withAlpha (0.82f));
     g.fillRoundedRectangle (chip, 8.0f);
     g.setColour (juce::Colours::white.withAlpha (0.09f));
     g.drawRoundedRectangle (chip.reduced (0.4f), 7.6f, 0.8f);
-    g.setFont (nameFont);
+    g.setFont (chipNameFont());
     g.setColour (accentInk (0.2f));
     g.drawText (name, chip.withX (chipX + pad).withWidth (nameW + 4.0f), juce::Justification::centredLeft, false);
-    g.setFont (aboutFont);
+    g.setFont (chipAboutFont());
     g.setColour (t.silkInkQuiet);
     g.drawText (about, chip.withX (chipX + pad + nameW + gap).withWidth (aboutW + 4.0f), juce::Justification::centredLeft, false);
 }
@@ -658,8 +268,7 @@ void HistoryView::mouseDrag (const juce::MouseEvent& e)
     const float dbPerPx = rangeDb / plotHeight * (e.mods.isShiftDown() ? 0.2f : 1.0f);
     const float db = juce::jlimit (-60.0f, 0.0f, dragStartDb - (e.position.y - dragStartY) * dbPerPx);
     auto& p = proc.param (ids::threshold);
-    p.setValueNotifyingHost (p.convertTo0to1 (db));
-    repaintPlot();
+    p.setValueNotifyingHost (p.convertTo0to1 (db));     // tick() follows it
 }
 
 void HistoryView::mouseUp (const juce::MouseEvent&)
@@ -667,7 +276,6 @@ void HistoryView::mouseUp (const juce::MouseEvent&)
     if (! dragging) return;
     dragging = false;
     proc.param (ids::threshold).endChangeGesture();
-    repaintPlot();
 }
 
 void HistoryView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -709,6 +317,7 @@ namespace
         o.slopeDbPerOct = 4.5f;
         o.releaseDbPerSec = 36.0f;
         o.nonConsuming = true;
+        o.lowestShownDb = -90.0f;
         return o;
     }
 
@@ -759,6 +368,7 @@ void SpectrumView::tick (double dt)
 {
     bool changed = input.update (dt);
     changed |= live.update (dt, 0.2f);
+    if (changed) imageScale = 0.0f;
     const bool first = shownHz <= 0.0f;
     lit.setTarget (hover || dragging ? 1.0f : 0.0f);
     out.setTarget (hover || dragging || isOn() ? 1.0f : 0.0f);
@@ -791,17 +401,21 @@ void SpectrumView::renderScale (float scale)
         g.drawText (label, juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ hzToX (hz), r.getBottom() + 8.4f }), juce::Justification::centred, false);
 }
 
-/** The moving part, written column by column into an image: the input's outline with the purple band of what is taken
-    away hanging below it, and a soft body with two threads under that. */
-void SpectrumView::renderSpectrum (float scale)
+/** The moving part, written into an image: the input's outline with the purple band of what is taken away hanging below
+    it, and a soft body with two threads under that. The image starts at the first row that shows anything (imageTop). */
+void SpectrumView::renderSpectrum (float scale, bool shrunk)
 {
+    imageScale = scale;
+    imageShrunk = shrunk;
     const auto& t = st::Theme::get();
     const auto r = plot();
-    const int w = juce::jmax (1, juce::roundToInt (r.getWidth() * scale)), h = juce::jmax (1, juce::roundToInt (r.getHeight() * scale));
-    if (image.getWidth() != w || image.getHeight() != h) image = juce::Image (juce::Image::ARGB, w, h, true);
+    const int w = juce::jmax (1, juce::roundToInt (r.getWidth() * scale)), h = juce::jmax (1, juce::roundToInt (r.getHeight() * scale)), padded = pixels::paddedWidth (w);
     const auto columns = (size_t) w;
-    top.assign (columns, (float) h + 2.0f);
-    for (auto* v : { &reduced, &line, &across, &softTop, &softReduced }) v->resize (columns);
+    top.assign ((size_t) padded, (float) h + 2.0f);
+    across.assign ((size_t) padded, 0.0f);
+    reduced.resize ((size_t) padded);
+    line.resize (columns);
+    strength.resize ((size_t) h);
 
     // the analyser's soft line, read off at every pixel column
     const juce::Rectangle<float> box (0.0f, 4.8f * scale, (float) w, (float) h - 4.8f * scale);
@@ -818,46 +432,35 @@ void SpectrumView::renderSpectrum (float scale)
         const float part = ((float) x + 0.5f) / (float) w;
         across[x] = clamp01 (juce::jmin (part, 1.0f - part) / 0.03f);
     }
-    auto softness = [columns] (const std::vector<float>& y, std::vector<float>& s)
-    {
-        for (size_t x = 0; x < columns; ++x)
-            s[x] = 1.0f / juce::jmax (1.0f, 0.5f * std::abs (y[juce::jmin (x + 1, columns - 1)] - y[x > 0 ? x - 1 : 0]));
-    };
-    softness (top, softTop);
-    softness (reduced, softReduced);
+    std::fill (top.begin() + w, top.end(), top[columns - 1]);
+    std::fill (reduced.begin() + w, reduced.end(), reduced[columns - 1]);
+    for (int y = 0; y < h; ++y) strength[(size_t) y] = juce::jmap (clamp01 (((float) y + 0.5f) / (float) h), 0.34f, 0.05f);
 
-    const auto body = t.textFaint, purple = style::grColour();
-    const float br = body.getFloatRed(), bg = body.getFloatGreen(), bb = body.getFloatBlue();
-    const float pr = purple.getFloatRed(), pg = purple.getFloatGreen(), pb = purple.getFloatBlue();
-    {
-        juce::Image::BitmapData bd (image, juce::Image::BitmapData::writeOnly);
-        for (int y = 0; y < h; ++y)
+    // as many rows as needed, in steps (all of them if the system has to shrink the image: a part would come out differently)
+    constexpr int step = 32;
+    imageTop = shrunk ? 0 : juce::jlimit (0, h - 1, ((int) *std::min_element (top.begin(), top.end()) - 4) / step * step);
+    if (image.getWidth() != padded || image.getHeight() != h - imageTop) image = juce::Image (juce::Image::ARGB, padded, h - imageTop, false);
+
+    const auto purple = style::grColour();
+    const juce::Image::BitmapData bd (image, juce::Image::BitmapData::writeOnly);
+    pixels::Target target (bd, imageTop);
+    pixels::fillBody (target, top, reduced, across, strength, t.textFaint, purple, 0.3f);
+    target.columns = w;
+    pixels::Line topLine, reducedLine, between;
+    topLine.follow (top, w);
+    reducedLine.follow (reduced, w);
+    const float fine = 0.8f * scale;
+    for (float part : { 0.62f, 0.33f })
+        pixels::stroke (target, reducedLine, floorY, part, fine, t.spectrum, part > 0.5f ? 0.08f : 0.13f, across);
+    if (shift > 3.0f * scale)
+        for (float part : { 0.25f, 0.5f, 0.75f })
         {
-            const float yy = (float) y + 0.5f, strength = 255.0f * juce::jmap (clamp01 (yy / (float) h), 0.34f, 0.05f);
-            auto* px = reinterpret_cast<juce::uint32*> (bd.getLinePointer (y));   // premultiplied 0xAARRGGBB
-            for (size_t x = 0; x < columns; ++x)
-            {
-                const float under = clamp01 ((yy - reduced[x]) * softReduced[x] + 0.5f), all = clamp01 ((yy - top[x]) * softTop[x] + 0.5f);
-                const float c = strength * under * across[x], p = 255.0f * 0.3f * juce::jmax (0.0f, all - under) * across[x];
-                px[x] = ((juce::uint32) (int) (c + p + 0.5f) << 24) | ((juce::uint32) (int) (c * br + p * pr + 0.5f) << 16)
-                      | ((juce::uint32) (int) (c * bg + p * pg + 0.5f) << 8) | (juce::uint32) (int) (c * bb + p * pb + 0.5f);
-            }
+            for (size_t x = 0; x < columns; ++x) line[x] = top[x] + (reduced[x] - top[x]) * part;
+            between.follow (line, w);
+            pixels::stroke (target, between, 0.0f, 0.0f, fine, purple, 0.28f * clamp01 (shift / (3.0f * scale) - 1.0f), across);
         }
-        const float fine = 0.8f * scale;
-        for (float part : { 0.62f, 0.33f })
-        {
-            for (size_t x = 0; x < columns; ++x) line[x] = reduced[x] + (floorY - reduced[x]) * part;
-            strokeColumns (bd, line, fine, t.spectrum, part > 0.5f ? 0.08f : 0.13f, across);
-        }
-        if (shift > 3.0f * scale)
-            for (float part : { 0.25f, 0.5f, 0.75f })
-            {
-                for (size_t x = 0; x < columns; ++x) line[x] = top[x] + (reduced[x] - top[x]) * part;
-                strokeColumns (bd, line, fine, purple, 0.28f * clamp01 (shift / (3.0f * scale) - 1.0f), across);
-            }
-        strokeColumns (bd, top, fine, t.spectrum, 0.4f, across);
-        if (amount > 0.0f) strokeColumns (bd, reduced, 1.7f * fine, purple, amount, across);
-    }
+    pixels::stroke (target, topLine, 0.0f, 0.0f, fine, t.spectrum, 0.4f, across);
+    if (amount > 0.0f) pixels::stroke (target, reducedLine, 0.0f, 0.0f, 1.7f * fine, purple, amount, across);
 }
 
 void SpectrumView::paintFilter (juce::Graphics& g)
@@ -922,18 +525,24 @@ void SpectrumView::paint (juce::Graphics& g)
 
     if (input.getNumPoints() > 1)
     {
-        renderSpectrum (scale);
+        const bool shrunk = g.getInternalContext().getPhysicalPixelScaleFactor() < 0.999f;
+        if (! juce::exactlyEqual (scale, imageScale) || shrunk != imageShrunk) renderSpectrum (scale, shrunk);
         juce::Graphics::ScopedSaveState state (g);
         g.addTransform (juce::AffineTransform::scale (1.0f / scale));   // pixel for pixel
-        g.drawImageAt (image, juce::roundToInt (r.getX() * scale), juce::roundToInt (r.getY() * scale));
+        g.setOpacity (1.0f);
+        g.drawImageAt (shrunk ? image.getClippedImage ({ juce::roundToInt (r.getWidth() * scale), image.getHeight() }) : image, juce::roundToInt (r.getX() * scale), juce::roundToInt (r.getY() * scale) + imageTop);
     }
 
-    paintFilter (g);
+    stillFilter.draw (g, *this, getLocalBounds(), { frequency(), lit.current, out.current }, [this] (juce::Graphics& p) { paintFilter (p); });
 
-    g.setFont (st::fonts::semibold (11.6f));
-    g.setColour (live.grDb < -0.05f ? style::grColour() : t.textFaint);
-    g.drawText ("GR " + juce::String (juce::jmax (0.0f, -live.grDb), 1), juce::Rectangle<float> (r.getRight() - 70.0f, scHandleY - 8.0f, 70.0f, 16.0f),
-                juce::Justification::centredRight, false);
+    const juce::Rectangle<float> number (r.getRight() - 70.0f, scHandleY - 8.0f, 70.0f, 16.0f);
+    const std::pair<juce::String, bool> gain ("GR " + juce::String (juce::jmax (0.0f, -live.grDb), 1), live.grDb < -0.05f);
+    stillGain.draw (g, *this, number.getSmallestIntegerContainer(), gain, [&] (juce::Graphics& p)
+    {
+        p.setFont (st::fonts::semibold (11.6f));
+        p.setColour (gain.second ? style::grColour() : t.textFaint);
+        p.drawText (gain.first, number, juce::Justification::centredRight, false);
+    });
 }
 
 void SpectrumView::mouseMove (const juce::MouseEvent& e)
@@ -990,15 +599,29 @@ void KneeView::tick (double dt)
                          || differs (s.ratio, lastSettings.ratio) || differs (s.kneeDb, lastSettings.kneeDb)
                          || differs (s.rangeDb, lastSettings.rangeDb);
     if (changed) { lastSettings = s; curve.clear(); }
-    const bool moved = live.update (dt, 0.25f);
+    live.update (dt, 0.25f);
     liveDb = live.detDb;
-    if (changed || moved) repaint();
+    if (changed || dot().getDistanceFrom (shownDot) > 0.04f) repaint();
+}
+
+juce::Rectangle<float> KneeView::plotArea() const
+{
+    return getLocalBounds().toFloat().withTrimmedTop (28.8f).withTrimmedBottom (11.2f).reduced (11.2f, 0.0f);
+}
+
+/** Where the detector is on the curve; far outside while it hears nothing the plot reaches down to. */
+juce::Point<float> KneeView::dot() const
+{
+    if (liveDb <= lo) return { -1000.0f, -1000.0f };
+    const auto a = plotArea();
+    const float out = liveDb + Compressor::staticGainDb (liveDb, lastSettings);
+    return { juce::jmap (juce::jmin (liveDb, 0.0f), lo, 0.0f, a.getX(), a.getRight()),
+             juce::jmap (juce::jlimit (lo, 0.0f, out), lo, 0.0f, a.getBottom(), a.getY()) };
 }
 
 void KneeView::rebuild (juce::Rectangle<float> a)
 {
     curve.clear();
-    constexpr float lo = -60.0f;
     for (int i = 0; i <= 160; ++i)
     {
         const float in = lo + (0.0f - lo) * (float) i / 160.0f;
@@ -1011,10 +634,23 @@ void KneeView::rebuild (juce::Rectangle<float> a)
 
 void KneeView::paint (juce::Graphics& g)
 {
+    still.draw (g, *this, getLocalBounds(), lastSettings, [this] (juce::Graphics& p) { paintStill (p); });
+
+    shownDot = dot();
+    if (liveDb <= lo) return;
+    const auto& t = st::Theme::get();
+    g.setColour (t.accent.withAlpha (0.22f));
+    g.fillEllipse (juce::Rectangle<float> (11.2f, 11.2f).withCentre (shownDot));
+    g.setColour (t.accent);
+    g.fillEllipse (juce::Rectangle<float> (5.4f, 5.4f).withCentre (shownDot));
+}
+
+/** All but the dot, which touches neither the frame nor the text. */
+void KneeView::paintStill (juce::Graphics& g)
+{
     const auto& t = st::Theme::get();
     const auto r = getLocalBounds().toFloat();
-    const auto a = r.withTrimmedTop (28.8f).withTrimmedBottom (11.2f).reduced (11.2f, 0.0f);
-    constexpr float lo = -60.0f;
+    const auto a = plotArea();
 
     g.setColour (juce::Colours::white.withAlpha (0.05f));
     for (int i = 1; i < 4; ++i)
@@ -1035,18 +671,6 @@ void KneeView::paint (juce::Graphics& g)
     g.strokePath (curve, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.restoreState();
 
-    // live dot
-    if (liveDb > lo)
-    {
-        const float out = liveDb + Compressor::staticGainDb (liveDb, lastSettings);
-        const juce::Point<float> p (juce::jmap (juce::jmin (liveDb, 0.0f), lo, 0.0f, a.getX(), a.getRight()),
-                                    juce::jmap (juce::jlimit (lo, 0.0f, out), lo, 0.0f, a.getBottom(), a.getY()));
-        g.setColour (t.accent.withAlpha (0.22f));
-        g.fillEllipse (juce::Rectangle<float> (11.2f, 11.2f).withCentre (p));
-        g.setColour (t.accent);
-        g.fillEllipse (juce::Rectangle<float> (5.4f, 5.4f).withCentre (p));
-    }
-
     const auto head = r.withHeight (29.6f).reduced (11.2f, 0.0f);
     g.setFont (st::fonts::semibold (12.1f));
     g.setColour (t.silkInk);
@@ -1056,6 +680,11 @@ void KneeView::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+namespace
+{
+    constexpr float inX = 19.2f, grX = 45.6f, outX = 72.0f;     // the middle of each meter
+}
+
 MeterView::MeterView (StDcProcessor& p) : proc (p), live (p.getEngine().history)
 {
     setTooltip ("Input, gain reduction and output (peak). Click to reset the hold values.");
@@ -1114,30 +743,17 @@ void MeterView::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
     const auto b = barArea();
-    constexpr float inX = 19.2f, grX = 45.6f, outX = 72.0f;
     shown = visible();
-
-    auto track = [&] (juce::Rectangle<float> r)
-    {
-        g.setColour (juce::Colours::black.withAlpha (0.42f));
-        g.fillRoundedRectangle (r, r.getWidth() * 0.5f);
-    };
-    auto write = [&] (const juce::String& s, float x, float y, float size, juce::Colour c)
-    {
-        g.setFont (st::fonts::semibold (size));
-        g.setColour (c);
-        g.drawText (s, juce::Rectangle<float> (40.0f, 16.0f).withCentre ({ x, y }), juce::Justification::centred, false);
-    };
-    const float numberY = b.getY() - 13.4f, nameY = b.getBottom() + 12.4f;
+    const Look look { shown.text, { inHold > 0.0f, grHold < -0.05f, outHold > 0.0f } };
+    still.draw (g, *this, getLocalBounds(), look, [&] (juce::Graphics& p) { paintStill (p, look); });
 
     // input and output: two slim grey bars each with a hold mark, coral when over 0 dB
     const juce::ColourGradient grey (t.spectrum.withAlpha (0.92f), 0.0f, b.getY(), t.textFaint.withAlpha (0.4f), 0.0f, b.getBottom(), false);
-    auto pair = [&] (size_t first, float held, float hold, int text, float x, const char* name)
+    auto pair = [&] (size_t first, float held, float x)
     {
         for (size_t c = 0; c < 2; ++c)
         {
             const auto slot = juce::Rectangle<float> (x - 6.4f + 8.0f * (float) c, b.getY(), 4.8f, b.getHeight());
-            track (slot);
             const float height = std::abs (shown.level[first + c]);
             if (height >= 0.5f)
             {
@@ -1151,21 +767,50 @@ void MeterView::paint (juce::Graphics& g)
                 g.fillRoundedRectangle (juce::Rectangle<float> (6.4f, 1.6f).withCentre ({ slot.getCentreX(), juce::jmax (slot.getY() + 0.8f, slot.getBottom() - std::abs (held)) }), 0.8f);
             }
         }
-        write (text > -10000 ? juce::String (hold, 1) : juce::String ("-inf"), x, numberY, 11.1f, hold > 0.0f ? t.danger : t.silkInk);
-        write (name, x, nameY, 11.6f, t.textFaint);
     };
-    pair (0, shown.level[4], inHold, shown.text[0], inX, "In");
-    pair (2, shown.level[5], outHold, shown.text[2], outX, "Out");
+    pair (0, shown.level[4], inX);
+    pair (2, shown.level[5], outX);
 
     // gain reduction: one purple bar from the top, 0..24 dB, with a hold mark
     const auto slot = juce::Rectangle<float> (grX - 4.8f, b.getY(), 9.6f, b.getHeight());
-    track (slot);
     g.setColour (style::grColour());
     if (shown.gr >= 0.5f) g.fillRoundedRectangle (slot.withHeight (shown.gr), juce::jmin (4.8f, shown.gr * 0.5f));
     if (shown.grHold >= 1.0f)
         g.fillRoundedRectangle (juce::Rectangle<float> (11.2f, 1.6f).withCentre ({ grX, juce::jmin (slot.getBottom() - 0.8f, slot.getY() + shown.grHold) }), 0.8f);
-    write (grHold < -0.05f ? juce::String (grHold, 1) : juce::String ("0.0"), grX, numberY, 11.1f, grHold < -0.05f ? style::grColour() : t.silkInk);
+}
+
+/** The slots, the names below and the held values above. */
+void MeterView::paintStill (juce::Graphics& g, const Look& look)
+{
+    const auto& t = st::Theme::get();
+    const auto b = barArea();
+    auto track = [&] (juce::Rectangle<float> r)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.42f));
+        g.fillRoundedRectangle (r, r.getWidth() * 0.5f);
+    };
+    auto write = [&] (const juce::String& s, float x, float y, float size, juce::Colour c)
+    {
+        g.setFont (st::fonts::semibold (size));
+        g.setColour (c);
+        g.drawText (s, juce::Rectangle<float> (40.0f, 16.0f).withCentre ({ x, y }), juce::Justification::centred, false);
+    };
+    const float numberY = b.getY() - 13.4f, nameY = b.getBottom() + 12.4f;
+
+    for (float x : { inX, outX })
+        for (int c = 0; c < 2; ++c) track (juce::Rectangle<float> (x - 6.4f + 8.0f * (float) c, b.getY(), 4.8f, b.getHeight()));
+    track (juce::Rectangle<float> (grX - 4.8f, b.getY(), 9.6f, b.getHeight()));
+
+    auto level = [&] (int text, float hold, float x, bool over)
+    {
+        write (text > -10000 ? juce::String (hold, 1) : juce::String ("-inf"), x, numberY, 11.1f, over ? t.danger : t.silkInk);
+    };
+    level (look.text[0], inHold, inX, look.coloured[0]);
+    level (look.text[2], outHold, outX, look.coloured[2]);
+    write (look.coloured[1] ? juce::String (grHold, 1) : juce::String ("0.0"), grX, numberY, 11.1f, look.coloured[1] ? style::grColour() : t.silkInk);
+    write ("In", inX, nameY, 11.6f, t.textFaint);
     write ("GR", grX, nameY, 11.6f, t.textFaint);
+    write ("Out", outX, nameY, 11.6f, t.textFaint);
 }
 
 } // namespace stdc

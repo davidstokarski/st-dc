@@ -17,6 +17,11 @@ public:
     st::MultiView* getMultiView() noexcept { return multiView.get(); }
     stdc::ControlBar& getControlBar() noexcept { return controls; }
     stdc::PartWheel& getPartWheel() noexcept { return parts; }
+    stdc::HistoryView& getHistory() noexcept { return history; }
+    stdc::SpectrumView& getSpectrum() noexcept { return spectrum; }
+    /** Tests: drops every kept picture, so the next painting draws the whole window anew. */
+    void forgetPictures();
+    void setDisplay (float rangeDb, float seconds);
     /** Recording / tests: stops the display clock; frames are then advanced with stepFrame (deterministic). */
     void driveFramesManually() { clock.reset(); }
     void stepFrame (double dt) { onFrame (dt); }
@@ -35,9 +40,10 @@ private:
     std::unique_ptr<st::FrameClock> clock;
     juce::Image backdrop;
     float backdropScale = 0.0f;
-    uint32_t frostedUpTo = 0;        // how much of the history the glass shows
     int frostTurn = 0;               // whose turn it is to be blurred anew
-    double sinceFrost = 0.0, sinceMoving = 0.0, sinceSound = 0.0, shownSeconds = 4.0;
+    double sinceFrost = 0.0;
+    std::array<int, 4> frosted { -1, -1, -1, -1 };          // per pane: the picture of the history it shows (HistoryView::getPictureCount) ...
+    std::array<bool, 4> moved { true, true, true, true };   // ... and whether something was seen in it then
 
     void layout (juce::Rectangle<int> body) override;
     void paintBackground (juce::Graphics&, juce::Rectangle<int> area) override;
@@ -46,5 +52,4 @@ private:
     void refreshGlass (double dt);
     void onFrame (double dt);
     void toggleMultiView();
-    void setDisplay (float rangeDb, float seconds);
 };

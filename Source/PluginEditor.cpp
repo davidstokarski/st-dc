@@ -23,6 +23,7 @@ StDcEditor::StDcEditor (StDcProcessor& p)
     for (auto* glass : panes())
     {
         glass->setBehindPainter ([this] (juce::Graphics& g) { history.paintScene (g); });   // without line, tag and numbers
+        glass->setBackdropStandsStill (true);
         glass->setBufferedToImage (true);   // blurred anew by refreshGlass only, not whenever something above it moves
     }
     spectrumGlass.setRadius (SpectrumView::glassRadius);
@@ -69,28 +70,40 @@ void StDcEditor::onFrame (double dt)
 
 void StDcEditor::refreshGlass (double dt)
 {
-    // What is behind the glass is soft and dark: 20 times a second is plenty (the panes take turns, so no frame
-    // does it all), and only while there is something to see in the levels and they move (they glide on for a moment
-    // after the last block).
-    const auto& levels = proc.getEngine().history;
-    const auto written = levels.getWritten();
-    sinceMoving = written != frostedUpTo ? 0.0 : sinceMoving + dt;
+    // What is behind the glass is soft and dark: 20 times a second is plenty (the panes take turns, so no frame does it
+    // all), and only when the levels behind a pane look different from what it shows.
     sinceFrost += dt;
-    if (sinceMoving > 0.3 || sinceFrost < 1.0 / 62.0) return;
-
-    const auto frames = juce::jmin (written - frostedUpTo, (uint32_t) st::LevelHistory::kSize);
-    sinceSound += sinceFrost;
-    for (uint32_t i = written - frames; i != written; ++i)
-        if (const auto f = levels.read (i); juce::jmax (f.inDb, f.outDb) > -history.getRangeDb() || f.grDb < -0.02f)
-            sinceSound = 0.0;
+    const int picture = history.getPictureCount();
+    if (sinceFrost < 1.0 / 62.0 || std::all_of (frosted.begin(), frosted.end(), [picture] (int shown) { return shown == picture; })) return;
     sinceFrost = 0.0;
-    frostedUpTo = written;
-    if (sinceSound > shownSeconds + 0.5) return;
     frostTurn = (frostTurn + 1) % 3;
-    auto refresh = [] (st::FrostPane& glass) { glass.repaint (glass.getLocalBounds().reduced (st::FrostPane::margin)); };
-    if (frostTurn == 0) refresh (leftGlass);
-    else if (frostTurn == 1) refresh (rightGlass);
-    else { refresh (spectrumGlass); refresh (kneeGlass); }
+    auto refresh = [&] (size_t i)
+    {
+        if (frosted[i] == picture) return;
+        frosted[i] = picture;
+        auto& glass = *panes()[i];
+        constexpr int reach = 20;       // px around it that the blur takes in
+        const bool moves = ! history.isStillIn ((glass.getGlassBounds() - history.getPosition()).expanded (reach));
+        // (once more after it has come to rest; and only down to where the blur can reach the levels)
+        const auto area = glass.getLocalBounds().reduced (st::FrostPane::margin);
+        if (moves || moved[i]) glass.repaint (area.withBottom (juce::jmin (area.getBottom(), history.getY() + history.getLevelsBottom() + reach - glass.getY())));
+        moved[i] = moves;
+    };
+    if (frostTurn == 0) refresh (2);
+    else if (frostTurn == 1) refresh (3);
+    else { refresh (0); refresh (1); }
+}
+
+void StDcEditor::forgetPictures()
+{
+    history.forgetPictures();
+    spectrum.forgetPictures();
+    knee.forgetPictures();
+    meters.forgetPictures();
+    controls.forgetPictures();
+    for (auto* glass : panes()) glass->repaint();
+    for (juce::Component* c : { (juce::Component*) &parts, (juce::Component*) &header, (juce::Component*) &footer }) c->repaint();
+    repaint();
 }
 
 void StDcEditor::setDisplay (float rangeDb, float seconds)
@@ -100,8 +113,6 @@ void StDcEditor::setDisplay (float rangeDb, float seconds)
     history.setRangeDb (rangeDb);
     history.setSeconds (seconds);
     footer.setDisplay (rangeDb, seconds);
-    shownSeconds = seconds;
-    sinceMoving = sinceSound = 0.0;
     for (auto* glass : panes()) glass->repaint();
 }
 

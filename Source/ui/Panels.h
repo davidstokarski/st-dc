@@ -103,6 +103,7 @@ public:
     static constexpr float centreY = 104.8f, outerRadius = 76.8f;
 
     void tick (double dt);
+    void forgetPictures() { still.clear(); stillText.clear(); }
     void paint (juce::Graphics&) override;
     bool hitTest (int x, int y) override;
     void childBoundsChanged (juce::Component*) override;
@@ -116,8 +117,12 @@ private:
     double sinceText = 1.0;
     juce::Image base;                // shadow, disc, unlit ticks and face for one pixel scale
     float baseScale = 0.0f;
+    st::StillPicture<std::tuple<juce::String, float, bool, bool>> still;   // all but the ring and the live number
+    st::StillPicture<juce::String> stillText;
 
     juce::Point<float> middle() const { return { (float) size * 0.5f, centreY }; }
+    juce::Rectangle<int> textArea() const { return juce::Rectangle<int> (80, 20).withCentre ({ size / 2, juce::roundToInt (centreY + 53.2f) }); }
+    void paintStill (juce::Graphics&, const juce::String& value);
     void renderBase (float scale);
     void addTick (juce::Path&, int index) const;
     juce::Rectangle<int> tickArea (int first, int last) const;
@@ -136,6 +141,7 @@ public:
     static constexpr float glassRadius = 16.0f;
 
     void tick (double dt) { dial->tick (dt); }
+    void forgetPictures();
     void resized() override;
 
     /** The two sheets of glass, 0 = left, 1 = right (local coordinates of this panel). */

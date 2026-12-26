@@ -332,7 +332,7 @@ void ThresholdDial::tick (double dt)
     if (text == liveText) return;
     sinceText = 0.0;
     liveText = text;
-    repaint (juce::Rectangle<int> (80, 20).withCentre ({ size / 2, juce::roundToInt (centreY + 53.2f) }));
+    repaint (textArea());
 }
 
 void ThresholdDial::renderBase (float scale)
@@ -362,12 +362,10 @@ void ThresholdDial::renderBase (float scale)
 
 void ThresholdDial::paint (juce::Graphics& g)
 {
-    const auto& t = st::Theme::get();
-    const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    if (base.isNull() || std::abs (scale - baseScale) > 0.01f) renderBase (scale);
-    g.drawImage (base, getLocalBounds().toFloat());
+    const auto value = getParameter().getCurrentValueAsText();
+    still.draw (g, *this, getLocalBounds(), { value, getNormalised(), isShowingValue(), getNumChildComponents() > 0 }, [&] (juce::Graphics& p) { paintStill (p, value); });
 
-    const auto c = middle();
+    // the ring
     const juce::PathStrokeType tickStroke (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     const auto gainColour = style::grColour();
     if (const int whole = (int) lit; lit > 0.0f)
@@ -383,7 +381,22 @@ void ThresholdDial::paint (juce::Graphics& g)
             g.strokePath (next, tickStroke);
         }
     }
+    stillText.draw (g, *this, textArea(), liveText, [&] (juce::Graphics& p)
+    {
+        p.setColour (gainColour);
+        style::textOn (p, liveText, st::fonts::semibold (11.6f), middle().x, middle().y + 56.8f);
+    });
+}
 
+/** The dial itself with its value: the ring and its number touch none of that. */
+void ThresholdDial::paintStill (juce::Graphics& g, const juce::String& value)
+{
+    const auto& t = st::Theme::get();
+    const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (base.isNull() || std::abs (scale - baseScale) > 0.01f) renderBase (scale);
+    g.drawImage (base, getLocalBounds().toFloat());
+
+    const auto c = middle();
     if (isShowingValue())
     {
         g.setColour (juce::Colours::white.withAlpha (0.03f));
@@ -399,14 +412,11 @@ void ThresholdDial::paint (juce::Graphics& g)
 
     if (getNumChildComponents() == 0)   // not while a value is being typed
     {
-        const auto text = getParameter().getCurrentValueAsText();
         g.setColour (t.text);
-        style::textOn (g, text.upToFirstOccurrenceOf (" ", false, false), st::fonts::semibold (29.0f), c.x, c.y + 5.6f);
+        style::textOn (g, value.upToFirstOccurrenceOf (" ", false, false), st::fonts::semibold (29.0f), c.x, c.y + 5.6f);
     }
     g.setColour (t.textDim);
     style::textOn (g, "Threshold", st::fonts::medium (12.1f), c.x, c.y + 22.4f);
-    g.setColour (gainColour);
-    style::textOn (g, liveText, st::fonts::semibold (11.6f), c.x, c.y + 56.8f);
 }
 
 //==============================================================================
@@ -481,6 +491,13 @@ PanelKnob& ControlBar::knob (Side& side, const juce::String& id, const char* lab
     side.addAndMakeVisible (ref);
     knobs.push_back (std::move (k));
     return ref;
+}
+
+void ControlBar::forgetPictures()
+{
+    dial->forgetPictures();
+    left.repaint();
+    right.repaint();
 }
 
 st::Knob* ControlBar::getKnob (const juce::String& id) const

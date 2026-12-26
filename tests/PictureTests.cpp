@@ -870,6 +870,25 @@ int runWindowTests (int& numChecks)
         display.mouseUp (mouse (display, from.translated (0.0f, 108.0f), from, true));
         same ("letting it go");
     }
+    {
+        // the mouse and the host move the threshold whenever they like, also between a frame and its painting
+        const auto from = display.handleBounds().getCentre();
+        auto frame = [&] (auto&& move) { e.stepFrame (1.0 / 120.0); move(); window->update(); };
+        for (const float step : { 7.0f, -11.0f, 60.0f })
+        {
+            const juce::String by = " by " + juce::String (step, 0) + " px between a frame and its painting";
+            display.mouseDown (mouse (display, from, from, false));
+            for (int i = 1; i <= 5; ++i) frame ([&] { display.mouseDrag (mouse (display, from.translated (0.0f, step * (float) i * 0.6f), from, true)); });
+            same ("dragging the threshold" + by);
+            display.mouseUp (mouse (display, from, from, true));
+        }
+        for (const float db : { -36.0f, -12.0f, -14.0f, -40.0f, -20.0f })
+        {
+            set (ids::threshold, db - 1.5f);
+            frame ([&] { set (ids::threshold, db); });
+            same ("a threshold of " + juce::String (db, 0) + " dB between a frame and its painting");
+        }
+    }
     set (ids::threshold, -58.0f);   play (40, 0.4f);            same ("a threshold at the bottom: its value goes above it");
     set (ids::threshold, -24.0f);
     for (int k = 1; k <= kNumAlgorithms; ++k) { set (ids::engine, (float) k); play (40, 0.4f); same ("engine " + juce::String (k), k % 2 == 0); }

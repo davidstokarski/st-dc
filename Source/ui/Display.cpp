@@ -73,6 +73,7 @@ HistoryView::HistoryView (StDcProcessor& p) : proc (p), reader (p.getEngine().hi
 {
     setTooltip (juce::String ("Level history: input (soft body), output (line) and gain reduction (purple). Drag the threshold handle; double-click it to type a value, ")
                 + st::platform::kCmdKey + "-click resets.");
+    shownThreshold = threshold();
 }
 
 void HistoryView::tick (double dt)
@@ -88,7 +89,7 @@ void HistoryView::tick (double dt)
     if (first) valueAbove.snap (valueAbove.target);
     bool line = lit.tick (dt, 18.0f);
     line |= valueAbove.tick (dt, 18.0f);
-    line |= ! juce::exactlyEqual (th, shownThreshold);
+    line |= first || ! juce::exactlyEqual (th, shownThreshold);
     shownThreshold = th;
 
     // One area for everything: several small ones cost more to paint than the one around them.
@@ -106,7 +107,7 @@ void HistoryView::tick (double dt)
     if (! changed.isEmpty()) repaint (changed);
 }
 
-/** The line, its handle and value at the threshold drawn last. */
+/** The line, its handle and value at the threshold that is shown. */
 juce::Rectangle<int> HistoryView::thresholdArea() const
 {
     const int y = juce::roundToInt (dbToY (shownThreshold)), above = valueAbove > 0.01f ? 32 : 20;
@@ -120,10 +121,12 @@ float HistoryView::dbToY (float db) const
     return plotTop + plotHeight * juce::jlimit (0.0f, 1.0f, -db / rangeDb);
 }
 
-juce::Rectangle<float> HistoryView::handleBounds() const
+juce::Rectangle<float> HistoryView::handleBounds() const { return handleAt (threshold()); }
+
+juce::Rectangle<float> HistoryView::handleAt (float db) const
 {
     // low down the knee card lies over the usual place: step aside on the way there
-    const float y = dbToY (threshold());
+    const float y = dbToY (db);
     const float cardTop = (float) (KneeView::getDesignBounds().getY() - getDesignBounds().getY());
     const float part = juce::jlimit (0.0f, 1.0f, (y - (cardTop - 78.0f)) / 48.0f);
     const float x = pillX + (pillBesideKnee - pillX) * part * part * (3.0f - 2.0f * part);
@@ -170,7 +173,6 @@ void HistoryView::paint (juce::Graphics& g)
     if (const auto area = chip.expanded (1.0f).getSmallestIntegerContainer(); clip.intersects (area))
         stillEngine.draw (g, *this, area, chipEngine, [this] (juce::Graphics& p) { paintEngine (p); });
 
-    shownThreshold = threshold();
     if (const auto area = thresholdArea(); clip.intersects (area))
         stillThreshold.draw (g, *this, area, { shownThreshold, rangeDb, lit.current, valueAbove.current }, [this] (juce::Graphics& p) { paintThreshold (p); });
 }
@@ -187,7 +189,7 @@ void HistoryView::paintScale (juce::Graphics& g)
 void HistoryView::paintThreshold (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
-    const float th = threshold(), y = dbToY (th);
+    const float th = shownThreshold, y = dbToY (th);
 
     const auto ink = accentInk (0.25f).withAlpha (0.75f + 0.25f * lit);
     juce::ColourGradient fade (ink.withAlpha (0.0f), 0.0f, 0.0f, ink.withAlpha (0.0f), liveX, 0.0f, false);
@@ -196,7 +198,7 @@ void HistoryView::paintThreshold (juce::Graphics& g)
     g.setGradientFill (fade);
     g.fillRect (juce::Rectangle<float> (0.0f, y - 0.6f - 0.15f * lit, liveX, 1.2f + 0.3f * lit));
 
-    const auto pill = handleBounds();
+    const auto pill = handleAt (th);
     paintPill (g, pill, lit);
 
     value.set (st::fonts::semibold (12.1f), st::params::formatDb (th));
@@ -317,7 +319,7 @@ namespace
         o.slopeDbPerOct = 4.5f;
         o.releaseDbPerSec = 36.0f;
         o.nonConsuming = true;
-        o.lowestShownDb = -90.0f;
+        o.lowestShownDb = -91.5f;   // the card ends at -90 dB, but a line just below that still reaches into its last row
         return o;
     }
 

@@ -81,7 +81,7 @@ private:
     bool hoverHandle = false, dragging = false;
     st::Animated lit, valueAbove;       // handle pointed at or dragged; its value stands above it (no room below)
     float dragStartDb = 0.0f, dragStartY = 0.0f;
-    float shownThreshold = 1.0f;
+    float shownThreshold = 1.0f;        // only tick() moves it, and has both places painted: the parameter can change at any time, also in between
     int shownEngine = -1, pictures = 0;
     EdgedText value;
     juce::Rectangle<float> chip;        // around the engine's name ...
@@ -95,6 +95,7 @@ private:
 
     float threshold() const;
     float dbToY (float db) const;
+    juce::Rectangle<float> handleAt (float db) const;
     float gridStep() const noexcept { return rangeDb <= 30.0f ? 3.0f : (rangeDb <= 50.0f ? 6.0f : 12.0f); }
     juce::Rectangle<int> thresholdArea() const;
     void resetThreshold();

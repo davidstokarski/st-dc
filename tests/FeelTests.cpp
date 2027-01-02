@@ -267,6 +267,49 @@ void testClosedWhileHeld()
     }
 }
 
+/** The wheel as it comes from the system: a handle stays in hand while it moves away from under the resting mouse. */
+void testWheel()
+{
+    std::cout << "  the wheel under a resting mouse\n";
+    Window w;
+    w.set (ids::scHighPass, 60.0f);
+    w.ed->setVisible (true);
+    w.ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    st::pumpMessages (0.06);
+    w.frames (60);
+    auto turn = [&w] (juce::Component& c, juce::Point<float> at, int notches, int mods = 0) { st::testing::turnWheel (*w.ed, c, at, notches, mods, [&w] { w.frames (2); }); };
+    auto& h = w.e->getHistory();
+    auto& s = w.e->getSpectrum();
+    h.setRangeDb (24.0f);
+    for (const int mods : { 0, shift })
+    {
+        const float part = mods == 0 ? 1.0f : 0.25f;
+        w.set (ids::threshold, -20.0f);
+        w.set (ids::scHighPass, 60.0f);
+        w.frames (60);
+        const float highPass = w.p.param (ids::scHighPass).getValue();
+        turn (h, h.handleBounds().getCentre(), 60, mods);
+        check (std::abs (w.plain (ids::threshold) + 20.0f - 12.0f * part) < 0.03f && juce::exactlyEqual (w.p.param (ids::scHighPass).getValue(), highPass),
+               "60 notches on the threshold are " + juce::String (12.0f * part, 0) + " dB: " + juce::String (w.plain (ids::threshold) + 20.0f, 2));
+        const float threshold = w.plain (ids::threshold);
+        turn (s, findHandle (s), 60, mods);
+        check (std::abs (w.p.param (ids::scHighPass).getValue() - highPass - 0.3f * part) < 0.004f && juce::exactlyEqual (w.plain (ids::threshold), threshold),
+               "60 on the side chain's handle right after it are " + juce::String (30.0f * part, 1) + " % of its range: " + juce::String (100.0f * (w.p.param (ids::scHighPass).getValue() - highPass), 2));
+        turn (h, h.handleBounds().getCentre(), 5, mods);
+        check (std::abs (w.plain (ids::threshold) - threshold - part) < 0.02f, "and back on the threshold it is that again: " + juce::String (w.plain (ids::threshold) - threshold, 2));
+    }
+    w.ed->removeFromDesktop();
+}
+
+/** A text field that is only looked at, or emptied. */
+void testUntouchedFields()
+{
+    std::cout << "  text fields left as they are\n";
+    Window w;
+    const int tried = st::testing::checkUntouchedFields (*w.ed, check);
+    check (tried > 8, juce::String (tried) + " values have a text field");
+}
+
 /** The card in the Multiview: the same release, the same steps. */
 void testCard()
 {
@@ -292,6 +335,8 @@ int runFeelTests (int& numChecks)
     testDisplays();
     testControls();
     testClosedWhileHeld();
+    testWheel();
+    testUntouchedFields();
     testCard();
     numChecks += checks;
     return failures;

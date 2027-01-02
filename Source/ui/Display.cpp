@@ -308,7 +308,7 @@ void HistoryView::resetThreshold()
 
 void HistoryView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! wheel.goesOn (e)) wheelOnHandle = handleBounds().expanded (10.0f, 8.0f).contains (e.position);
+    if (! wheel.goesOn (e) || ! wheelOnHandle) wheelOnHandle = handleBounds().expanded (10.0f, 8.0f).contains (e.position);
     if (! dragging && wheelOnHandle) wheel.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
 }
 
@@ -605,7 +605,7 @@ void SpectrumView::mouseDoubleClick (const juce::MouseEvent& e)
 
 void SpectrumView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! wheel.goesOn (e)) wheelOnHandle = overHandle (e.position);
+    if (! wheel.goesOn (e) || ! wheelOnHandle) wheelOnHandle = overHandle (e.position);
     if (! dragging && wheelOnHandle) wheel.turn (proc.param (ids::scHighPass), &proc.undoManager, e, w);
 }
 

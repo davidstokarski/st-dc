@@ -281,7 +281,9 @@ void HistoryView::mouseDrag (const juce::MouseEvent& e)
     p.setValueNotifyingHost (p.convertTo0to1 (db));     // tick() follows it
 }
 
-void HistoryView::mouseUp (const juce::MouseEvent&)
+void HistoryView::mouseUp (const juce::MouseEvent&) { letGo(); }
+
+void HistoryView::letGo()
 {
     if (! dragging) return;
     dragging = false;
@@ -306,7 +308,8 @@ void HistoryView::resetThreshold()
 
 void HistoryView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! dragging && handleBounds().expanded (10.0f, 8.0f).contains (e.position)) wheel.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
+    if (! wheel.goesOn (e)) wheelOnHandle = handleBounds().expanded (10.0f, 8.0f).contains (e.position);
+    if (! dragging && wheelOnHandle) wheel.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
 }
 
 //==============================================================================
@@ -577,11 +580,16 @@ void SpectrumView::mouseDrag (const juce::MouseEvent& e)
 
 void SpectrumView::mouseUp (const juce::MouseEvent&)
 {
+    letGo();
+    repaint();
+}
+
+void SpectrumView::letGo()
+{
     if (! dragging) return;
     dragging = false;
     proc.param (ids::scHighPass).endChangeGesture();
     st::gesture::nameStep (proc.param (ids::scHighPass), &proc.undoManager);
-    repaint();
 }
 
 void SpectrumView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -597,7 +605,8 @@ void SpectrumView::mouseDoubleClick (const juce::MouseEvent& e)
 
 void SpectrumView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! dragging && overHandle (e.position)) wheel.turn (proc.param (ids::scHighPass), &proc.undoManager, e, w);
+    if (! wheel.goesOn (e)) wheelOnHandle = overHandle (e.position);
+    if (! dragging && wheelOnHandle) wheel.turn (proc.param (ids::scHighPass), &proc.undoManager, e, w);
 }
 
 //==============================================================================

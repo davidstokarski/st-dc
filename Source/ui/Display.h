@@ -33,6 +33,7 @@ class HistoryView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit HistoryView (StDcProcessor&);
+    ~HistoryView() override { letGo(); }        // (the window can close during a drag)
 
     /** Where it goes in the window (design px): from under the header down, the dB numbers included. */
     static juce::Rectangle<int> getDesignBounds() { return { 0, 43, 960, 509 }; }
@@ -83,6 +84,7 @@ private:
     float dragStartDb = 0.0f;
     st::PointerTrail trail;
     st::WheelTurn wheel;
+    bool wheelOnHandle = false;         // where its turn began
     float shownThreshold = 1.0f;        // only tick() moves it, and has both places painted: the parameter can change at any time, also in between
     int shownEngine = -1, pictures = 0;
     EdgedText value;
@@ -101,6 +103,7 @@ private:
     float gridStep() const noexcept { return rangeDb <= 30.0f ? 3.0f : (rangeDb <= 50.0f ? 6.0f : 12.0f); }
     juce::Rectangle<int> thresholdArea() const;
     void resetThreshold();
+    void letGo();
     bool updateRaster();
     void layoutChip();
     void paintScale (juce::Graphics&);
@@ -117,6 +120,7 @@ class SpectrumView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit SpectrumView (StDcProcessor&);
+    ~SpectrumView() override { letGo(); }
 
     /** Where it goes in the window (design px), and the corner radius of its glass. */
     static juce::Rectangle<int> getDesignBounds() { return { 16, 363, 282, 134 }; }
@@ -143,6 +147,7 @@ private:
     float dragStartX = 0.0f;
     st::PointerTrail trail;
     st::WheelTurn wheel;
+    bool wheelOnHandle = false;
     float shownHz = 0.0f;
     st::Animated lit, out;              // handle pointed at or dragged; handle visible
     EdgedText name, value;
@@ -163,6 +168,7 @@ private:
     float xToHz (float x) const;
     juce::Rectangle<float> handleBounds() const;
     bool overHandle (juce::Point<float>) const;
+    void letGo();
     void renderScale (float scale);
     void renderSpectrum (float scale, bool shrunk);
     void paintFilter (juce::Graphics&);

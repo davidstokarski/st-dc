@@ -66,6 +66,18 @@ void wheel (juce::Component& c, juce::Point<float> at, int notches, int mods = 0
     for (int i = 0; i < notches; ++i) c.mouseWheelMove (mouseEvent (c, at, 1, mods), { 0.0f, 0.2f, false, inertia, inertia });
 }
 
+/** The side chain's handle (its place is the view's own business). */
+juce::Point<float> findHandle (SpectrumView& s)
+{
+    for (float x = 0.0f; x < (float) s.getWidth(); x += 1.0f)
+        for (float y = 2.0f; y < (float) s.getHeight(); y += 2.0f)
+        {
+            s.mouseMove (mouseEvent (s, { x, y }));
+            if (s.getMouseCursor() != juce::MouseCursor::NormalCursor) return { x + 4.0f, y + 2.0f };
+        }
+    return {};
+}
+
 void testDisplays()
 {
     std::cout << "  the handles in the displays\n";
@@ -109,6 +121,19 @@ void testDisplays()
     wheel (h, { 300.0f, 30.0f }, 3);
     check (std::abs (w.plain (ids::threshold) + 19.7f) < 0.011f, "nothing away from the handle");
 
+    // the handle moves away under the pointer: the turn stays with it, and ends when the pointer moves
+    w.set (ids::threshold, -20.0f);
+    w.e->getHistory().setRangeDb (24.0f);
+    w.frames();
+    const auto still = h.handleBounds().getCentre();
+    for (int i = 0; i < 40; ++i) { wheel (h, still, 1); w.frames (2); }
+    check (std::abs (w.plain (ids::threshold) + 12.0f) < 0.05f, "40 notches in one place are 8 dB (" + juce::String (w.plain (ids::threshold) + 20.0f, 2) + ")");
+    wheel (h, still.translated (30.0f, 0.0f), 3);
+    check (std::abs (w.plain (ids::threshold) + 12.0f) < 0.05f, "elsewhere the wheel has let go of it");
+    w.e->getHistory().setRangeDb (48.0f);
+    w.set (ids::threshold, -20.0f);
+    w.frames();
+
     // one drag is one undo step, a turn of the wheel another
     w.fresh();
     drag (h, h.handleBounds().getCentre(), { 0.0f, 30.0f });
@@ -122,14 +147,7 @@ void testDisplays()
     auto& s = w.e->getSpectrum();
     w.set (ids::scHighPass, 100.0f);
     w.frames (60);
-    const auto plotWidth = (float) s.getWidth();
-    juce::Point<float> handle;
-    for (float x = 0.0f; x < plotWidth && handle.isOrigin(); x += 1.0f)        // (the handle's place is the view's own business)
-        for (float y = 2.0f; y < (float) s.getHeight(); y += 2.0f)
-        {
-            s.mouseMove (mouseEvent (s, { x, y }));
-            if (s.getMouseCursor() != juce::MouseCursor::NormalCursor) { handle = { x + 4.0f, y + 2.0f }; break; }
-        }
+    const auto handle = findHandle (s);
     check (! handle.isOrigin(), "the side chain's handle is there");
     drag (s, handle, { 30.0f, 0.0f });
     const float wide = std::log2 (w.plain (ids::scHighPass) / 100.0f);
@@ -208,6 +226,45 @@ void testControls()
     w.set (ids::autoGainMode, 0.0f);
     st::testing::click (*autoGain, autoGain->getLocalBounds().toFloat().getCentre());
     check (w.plain (ids::autoGain) > 0.5f && w.plain (ids::autoGainMode) > 0.5f, "Auto Gain switched on measures");
+
+    // its menu stays open when the window closes
+    juce::PopupMenu menu;
+    autoGain->extendContextMenu (menu);
+    w.ed.reset();
+    for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+        if (const auto& item = it.getItem(); item.text == "Estimate from the curve" && item.action) item.action();
+    check (w.plain (ids::autoGainMode) < 0.5f, "its menu chooses the estimate, also after the window has closed");
+}
+
+/** The window closes while something is held: every gesture ends, and what was only listened to is off again. */
+void testClosedWhileHeld()
+{
+    std::cout << "  closed while something is held\n";
+    struct Gestures : juce::AudioProcessorParameter::Listener
+    {
+        int open = 0;
+        void parameterValueChanged (int, float) override {}
+        void parameterGestureChanged (int, bool begins) override { open += begins ? 1 : -1; }
+    };
+    static const char* const names[] = { "a knob", "Release", "Delta", "the threshold's handle", "the side chain's handle" };
+    for (int what = 0; what < 5; ++what)
+    {
+        Window w;
+        w.set (ids::scHighPass, 100.0f);
+        w.frames (60);
+        Gestures g;
+        for (auto* q : w.p.getParameters()) q->addListener (&g);
+        juce::Component* c = what == 0 ? w.find (ids::ratio) : what == 1 ? w.find (ids::release) : w.find (ids::delta);
+        juce::Point<float> at = c->getLocalBounds().toFloat().getCentre();
+        if (what == 3) { c = &w.e->getHistory(); at = w.e->getHistory().handleBounds().getCentre(); }
+        if (what == 4) { c = &w.e->getSpectrum(); at = findHandle (w.e->getSpectrum()); }
+        c->mouseDown (mouseEvent (*c, at));
+        const int held = g.open;
+        w.ed.reset();
+        check (held > 0 && g.open == 0, juce::String (names[what]) + ": " + juce::String (held) + " gestures while held, " + juce::String (g.open) + " afterwards");
+        check (w.plain (ids::delta) < 0.5f, juce::String (names[what]) + ": Delta is off");
+        for (auto* q : w.p.getParameters()) q->removeListener (&g);
+    }
 }
 
 /** The card in the Multiview: the same release, the same steps. */
@@ -234,6 +291,7 @@ int runFeelTests (int& numChecks)
     checks = failures = 0;
     testDisplays();
     testControls();
+    testClosedWhileHeld();
     testCard();
     numChecks += checks;
     return failures;

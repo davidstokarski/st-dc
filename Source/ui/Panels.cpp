@@ -539,9 +539,10 @@ ControlBar::AutoGainChip::AutoGainChip (StDcProcessor& p) : st::ToggleChip (p.pa
     setGreyStyle (true);
     extendContextMenu = [this] (juce::PopupMenu& m)
     {
+        // (the action may run after the editor is gone)
         const int mode = juce::roundToInt (proc.apvts.getRawParameterValue (ids::autoGainMode)->load());
         for (const auto& [value, text] : { std::pair<AutoGain, const char*> { AutoGain::measured, "Measure the loudness" }, { AutoGain::curve, "Estimate from the curve" } })
-            m.addItem (juce::PopupMenu::Item (text).setTicked (mode == (int) value).setAction ([this, v = value] { proc.setAutoGainMode (v); }));
+            m.addItem (juce::PopupMenu::Item (text).setTicked (mode == (int) value).setAction ([&target = proc, v = value] { target.setAutoGainMode (v); }));
         m.addSeparator();
     };
 }

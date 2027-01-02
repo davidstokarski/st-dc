@@ -28,7 +28,7 @@ namespace ids
     inline const juce::String quality       = "oversampling";
     inline const juce::String bypass        = "bypass";
 
-    // since 0.4.0
+    // after 0.3.9
     inline const juce::String autoGainMode  = "auto_gain_mode"; // estimated from the curve, or measured
     inline const juce::String releaseFast   = "release_fast";   // the release while `release` is at its minimum
     inline const juce::String delta         = "delta";          // hear what compression takes away

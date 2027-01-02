@@ -64,7 +64,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         layout.add (std::move (g));
     }
 
-    // Added in 0.4.0. Only ever add below, with a higher hint for every release. A session from before doesn't have them: their
+    // Added after 0.3.9. Only ever add below, with a higher hint for every release. A session from before doesn't have them: their
     // defaults are its sound.
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::autoGainMode, 2 }, "Auto Gain Mode", juce::StringArray { "Curve", "Measured" }, (int) AutoGain::curve),
                 std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ids::releaseFast, 2 }, "Release Below 5 ms", logarithmic (0.1f, limits::releaseMin), limits::releaseMin, msAttributes()),

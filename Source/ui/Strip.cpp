@@ -102,7 +102,7 @@ std::vector<st::CardView::KnobSpec> DcStrip::getKnobs() const
 {
     auto db = [] (float v) { return st::card::signedText (v); };
     return { { &proc.param (ids::threshold), "Threshold", {}, false, db }, { &proc.param (ids::ratio), "Ratio" }, { &proc.param (ids::attack), "Attack" },
-             { &proc.param (ids::release), "Release" }, { &proc.param (ids::mix), "Mix" }, { &proc.param (ids::outputGain), "Output", {}, true, db } };
+             { &proc.param (ids::release), "Release", {}, false, {}, {}, &proc.param (ids::releaseFast) }, { &proc.param (ids::mix), "Mix" }, { &proc.param (ids::outputGain), "Output", {}, true, db } };
 }
 
 } // namespace stdc

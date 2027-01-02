@@ -266,7 +266,7 @@ void PanelKnob::paint (juce::Graphics& g)
     const bool hot = isShowingValue();
     style::paintKnobFace (g, centre, radius, hot ? 0.045f : 0.0f);
 
-    const float r = radius - 4.0f, angle = style::knobAngle (getNormalised());
+    const float r = radius - 4.0f, angle = style::knobAngle (getDialPosition());
     g.setColour (t.accent);
     if (fromCentre && std::abs (angle) < 0.01f)
     {
@@ -278,7 +278,7 @@ void PanelKnob::paint (juce::Graphics& g)
         style::strokeArc (g, centre, r, fromCentre ? 0.0f : -style::knobTravel, angle, 2.24f);
 
     g.setColour (hot ? t.text : t.silkInk);
-    style::textOn (g, hot ? getParameter().getCurrentValueAsText() : caption, st::fonts::semibold (12.4f), centre.x, centre.y + captionDrop + 3.6f);
+    style::textOn (g, hot ? getValueText() : caption, st::fonts::semibold (12.4f), centre.x, centre.y + captionDrop + 3.6f);
 }
 
 //==============================================================================
@@ -439,11 +439,11 @@ ControlBar::ControlBar (StDcProcessor& p) : proc (p)
     knob (left, ids::knee, "Knee", "Width of the soft transition around the threshold");
     knob (left, ids::range, "Range", "Maximum gain reduction");
     knob (left, ids::attack, "Attack", "How fast gain reduction starts. Longer lets more of the hit through.");
-    knob (left, ids::release, "Release", "How fast gain reduction recovers");
+    knob (left, ids::release, "Release", "How fast gain reduction recovers. Below about 5 ms it follows single cycles of the lows and distorts.").setLowerRange (&proc.param (ids::releaseFast));
     knob (right, ids::drive, "Drive", "Saturation after compression (pick the character above)");
     knob (right, ids::mix, "Mix", "Parallel compression: blend of dry and compressed signal (latency aligned)");
     knob (right, ids::outputGain, "Output", "Output gain").setFromCentre (true);
-    knob (right, ids::stereoLink, "Link", "Stereo link: 100% = one gain for both sides");
+    knob (right, ids::stereoLink, "Link", "Stereo link: 100% = one gain for both sides").getResetValue = [] { return 50.0f; };      // as a new instance
     knob (right, ids::scHighPass, "SC HPF", "Side-chain high-pass: the detector ignores the lows (less kick pumping)");
 
     engine = std::make_unique<st::Dropdown> (proc.param (ids::engine), um);
@@ -469,9 +469,6 @@ ControlBar::ControlBar (StDcProcessor& p) : proc (p)
     autoRelease = std::make_unique<st::ToggleChip> (proc.param (ids::autoRelease), um, "Auto", t.accent2);
     autoRelease->setGreyStyle (true);
     autoRelease->setTooltip ("Programme-dependent release: short hits recover fast, sustained compression slowly");
-    autoGain = std::make_unique<st::ToggleChip> (proc.param (ids::autoGain), um, "Auto Gain", t.accent2);
-    autoGain->setGreyStyle (true);
-    autoGain->setTooltip ("Make-up gain estimated from threshold, ratio, knee and drive");
     external = std::make_unique<st::ToggleChip> (proc.param (ids::scExternal), um, "External", t.accent2);
     external->setGreyStyle (true);
     external->setTooltip ("Detect on the side-chain input (e.g. duck the reverb from the dry drums)");
@@ -479,7 +476,7 @@ ControlBar::ControlBar (StDcProcessor& p) : proc (p)
     setInterceptsMouseClicks (false, true);   // between and above the panels the display and the part wheel get the mouse
     left.addAndMakeVisible (*engine);
     left.addAndMakeVisible (*autoRelease);
-    for (juce::Component* c : { (juce::Component*) character.get(), (juce::Component*) autoGain.get(), (juce::Component*) external.get() })
+    for (juce::Component* c : { (juce::Component*) character.get(), (juce::Component*) &autoGain, (juce::Component*) external.get() })
         right.addAndMakeVisible (c);
 }
 
@@ -529,12 +526,40 @@ void ControlBar::resized()
     character->setBounds (88, tabY, 102, tabH);
     at (ids::drive, 131.6f);
     at (ids::mix, 205.2f);
-    autoGain->setBounds (242, tabY, 73, tabH);
+    autoGain.setBounds (242, tabY, 73, tabH);
     at (ids::outputGain, 278.8f);
     right.dividers = { 328.4f };
     external->setBounds (378, tabY, 69, tabH);
     at (ids::stereoLink, 376.4f);
     at (ids::scHighPass, 448.4f);
+}
+
+ControlBar::AutoGainChip::AutoGainChip (StDcProcessor& p) : st::ToggleChip (p.param (ids::autoGain), &p.undoManager, "Auto Gain", st::Theme::get().accent2), proc (p)
+{
+    setGreyStyle (true);
+    extendContextMenu = [this] (juce::PopupMenu& m)
+    {
+        const int mode = juce::roundToInt (proc.apvts.getRawParameterValue (ids::autoGainMode)->load());
+        for (const auto& [value, text] : { std::pair<AutoGain, const char*> { AutoGain::measured, "Measure the loudness" }, { AutoGain::curve, "Estimate from the curve" } })
+            m.addItem (juce::PopupMenu::Item (text).setTicked (mode == (int) value).setAction ([this, v = value] { proc.setAutoGainMode (v); }));
+        m.addSeparator();
+    };
+}
+
+void ControlBar::AutoGainChip::mouseUp (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) { st::ToggleChip::mouseUp (e); return; }
+    if (getLocalBounds().contains (e.getPosition())) proc.setAutoGain (! isOn());
+}
+
+/** The make-up gain it adds right now, in its tooltip. */
+void ControlBar::AutoGainChip::showGain()
+{
+    const bool measured = proc.apvts.getRawParameterValue (ids::autoGainMode)->load() > 0.5f;
+    const int tenths = isOn() ? juce::roundToInt (proc.getEngine().makeupDb.load() * 10.0f) : 9999;
+    if (const int now = 2 * tenths + (measured ? 1 : 0); now == std::exchange (shown, now)) return;
+    setTooltip (juce::String (measured ? "Make-up gain by measured loudness: as loud as the input, to compare honestly." : "Make-up gain estimated from threshold, ratio, knee and drive. Right-click to measure it instead.")
+                + (isOn() ? " Now " + st::card::signedText ((float) tenths * 0.1f) + " dB." : juce::String()));
 }
 
 void ControlBar::Side::paint (juce::Graphics& g)
@@ -546,12 +571,14 @@ void ControlBar::Side::paint (juce::Graphics& g)
 //==============================================================================
 FooterBar::FooterBar (StDcProcessor& p)
     : quality (p.param (ids::quality), &p.undoManager),
-      bypass (p.param (ids::bypass), &p.undoManager, "Bypass", st::Theme::get().accent)
+      delta (p.param (ids::delta), &p.undoManager, "Delta"),
+      bypass (p.param (ids::bypass), &p.undoManager, "Bypass")
 {
     quality.setFlatStyle (true);
     quality.setCaption ("Oversampling");
     quality.setTooltip ("Oversampling for the colour stage: less aliasing from Drive / FET distortion, adds latency");
-    bypass.setFlatStyle (true);
+    delta.setPressAndHold (true);
+    delta.setTooltip ("Delta: hear only what compression takes away, without Drive and make-up gain. Click to switch it, or press and hold to listen until you let go.");
     bypass.setTooltip ("Bypass (latency compensated)");
     range.setDropdownArrow (true);
     speed.setDropdownArrow (true);
@@ -575,7 +602,7 @@ FooterBar::FooterBar (StDcProcessor& p)
     multi.onClick = [this] { if (onMultiView) onMultiView(); };
 
     for (juce::Component* c : { (juce::Component*) &quality, (juce::Component*) &range, (juce::Component*) &speed,
-                                (juce::Component*) &multi, (juce::Component*) &bypass })
+                                (juce::Component*) &multi, (juce::Component*) &delta, (juce::Component*) &bypass })
         addAndMakeVisible (c);
     refreshText();
 }
@@ -596,7 +623,7 @@ void FooterBar::refreshText()
     repaint();
 }
 
-static constexpr float footerDividers[] = { 177.6f, 318.4f, 926.4f };
+static constexpr float footerDividers[] = { 177.6f, 318.4f, 842.0f, 926.4f };
 
 void FooterBar::paint (juce::Graphics& g)
 {
@@ -610,7 +637,8 @@ void FooterBar::resized()
     quality.setBounds (18, 1, 158, h);
     range.setBounds (184, 1, 134, h);
     speed.setBounds (323, 1, 108, h);
-    multi.setBounds (783, 1, 140, h);
+    multi.setBounds (698, 1, 140, h);
+    delta.setBounds (847, 1, 75, h);
     bypass.setBounds (931, 1, 90, h);
 }
 
@@ -627,18 +655,24 @@ void FooterBar::TextLink::paintButton (juce::Graphics& g, bool highlighted, bool
     style::textOn (g, getButtonText(), st::fonts::semibold (14.0f), (float) getWidth() * 0.5f, (float) getHeight() * 0.5f + 4.2f);
 }
 
-void FooterBar::BypassChip::paint (juce::Graphics& g)
+FooterBar::LightChip::LightChip (juce::RangedAudioParameter& p, juce::UndoManager* um, const juce::String& text)
+    : st::ToggleChip (p, um, text, st::Theme::get().accent), name (text)
+{
+    setFlatStyle (true);
+}
+
+void FooterBar::LightChip::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
     const auto font = st::fonts::semibold (14.0f);
-    const float w = st::fonts::stringWidth (font, "Bypass"), x = (float) getWidth() * 0.5f, y = (float) getHeight() * 0.5f;
+    const float w = st::fonts::stringWidth (font, name), x = (float) getWidth() * 0.5f, y = (float) getHeight() * 0.5f;
     if (isOn())
     {
         g.setColour (t.accent);
         g.fillEllipse (juce::Rectangle<float> (4.8f, 4.8f).withCentre ({ x - w * 0.5f - 9.0f, y + 0.3f }));
     }
     g.setColour (isOn() ? t.accent.interpolatedWith (juce::Colours::white, 0.45f) : isMouseOver() ? t.text : t.silkInkQuiet);
-    style::textOn (g, "Bypass", font, x, y + 4.2f);
+    style::textOn (g, name, font, x, y + 4.2f);
 }
 
 } // namespace stdc

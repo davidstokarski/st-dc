@@ -140,7 +140,7 @@ public:
     static constexpr int height = 198;
     static constexpr float glassRadius = 16.0f;
 
-    void tick (double dt) { dial->tick (dt); }
+    void tick (double dt) { dial->tick (dt); autoGain.showGain(); }
     void forgetPictures();
     void resized() override;
 
@@ -157,18 +157,29 @@ private:
         void paint (juce::Graphics&) override;
     };
 
+    /** A click goes through StDcProcessor::setAutoGain. */
+    struct AutoGainChip : public st::ToggleChip
+    {
+        explicit AutoGainChip (StDcProcessor&);
+        void mouseUp (const juce::MouseEvent&) override;
+        void showGain();
+        StDcProcessor& proc;
+        int shown = -10000;
+    };
+
     StDcProcessor& proc;
     Side left, right;
     std::vector<std::unique_ptr<st::Knob>> knobs;
     ThresholdDial* dial = nullptr;   // one of the knobs
     std::unique_ptr<st::Dropdown> engine, character;
-    std::unique_ptr<st::ToggleChip> autoRelease, autoGain, external;
+    std::unique_ptr<st::ToggleChip> autoRelease, external;
+    AutoGainChip autoGain { proc };
 
     PanelKnob& knob (Side&, const juce::String& id, const char* label, const char* tip);
 };
 
 //==============================================================================
-/** Bottom strip: oversampling, display range / time, the drum multiview, bypass. */
+/** Bottom strip: oversampling, display range / time, the drum multiview, Delta, bypass. */
 class FooterBar : public juce::Component
 {
 public:
@@ -189,12 +200,13 @@ private:
         TextLink (const juce::String& text, const juce::String& tooltip);
         void paintButton (juce::Graphics&, bool highlighted, bool down) override;
     } multi { "Drum Multiview", "Every drum track with ST DC, and the other ST plug-ins on those tracks" };
-    /** Plain text; a small light comes on in front of it while bypassed. */
-    struct BypassChip : public st::ToggleChip
+    /** Plain text; a small light comes on in front of it. */
+    struct LightChip : public st::ToggleChip
     {
-        using st::ToggleChip::ToggleChip;
+        LightChip (juce::RangedAudioParameter&, juce::UndoManager*, const juce::String& text);
         void paint (juce::Graphics&) override;
-    } bypass;
+        const juce::String name;
+    } delta, bypass;
     float rangeDb = 48.0f, seconds = 4.0f;
     void refreshText();
 };

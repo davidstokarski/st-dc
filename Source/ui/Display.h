@@ -80,7 +80,9 @@ private:
     float rangeDb = 48.0f, seconds = 4.0f;
     bool hoverHandle = false, dragging = false;
     st::Animated lit, valueAbove;       // handle pointed at or dragged; its value stands above it (no room below)
-    float dragStartDb = 0.0f, dragStartY = 0.0f;
+    float dragStartDb = 0.0f;
+    st::PointerTrail trail;
+    st::WheelTurn wheel;
     float shownThreshold = 1.0f;        // only tick() moves it, and has both places painted: the parameter can change at any time, also in between
     int shownEngine = -1, pictures = 0;
     EdgedText value;
@@ -131,13 +133,16 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
     StDcProcessor& proc;
     st::SpectrumAnalyzer input;
     st::LiveLevels live;
     bool hover = false, dragging = false;
-    float grabX = 0.0f;                 // from the filter's frequency to where the pointer took the handle
+    float dragStartX = 0.0f;
+    st::PointerTrail trail;
+    st::WheelTurn wheel;
     float shownHz = 0.0f;
     st::Animated lit, out;              // handle pointed at or dragged; handle visible
     EdgedText name, value;

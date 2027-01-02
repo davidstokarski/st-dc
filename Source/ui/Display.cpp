@@ -11,6 +11,15 @@ namespace
     /** Warm white a little lighter: lines and names on the dark display. */
     juce::Colour accentInk (float white) { return st::Theme::get().accent.interpolatedWith (juce::Colours::white, white); }
 
+    /** A gesture begins: what was typed or changed until now is a step of its own. */
+    void beginStep (StDcProcessor& p)
+    {
+        st::ValueEntry::closeAny();
+        st::WheelTurn::endAny();
+        p.undoManager.takeValues();
+        p.undoManager.beginNewTransaction();
+    }
+
     /** Pill handle: dark, outlined and faintly filled in warm white, with a light dash. `lit` 0..1 = pointed at or dragged. */
     void paintPill (juce::Graphics& g, juce::Rectangle<float> r, float lit)
     {
@@ -256,19 +265,18 @@ void HistoryView::mouseMove (const juce::MouseEvent& e)
 void HistoryView::mouseDown (const juce::MouseEvent& e)
 {
     if (! handleBounds().expanded (6.0f, 5.0f).contains (e.position)) return;
+    beginStep (proc);
     if (e.mods.isCommandDown() || e.mods.isAltDown()) { resetThreshold(); return; }
     dragging = true;
     dragStartDb = threshold();
-    dragStartY = e.position.y;
+    trail.begin (e);
     proc.param (ids::threshold).beginChangeGesture();
-    proc.undoManager.beginNewTransaction ("Threshold");
 }
 
 void HistoryView::mouseDrag (const juce::MouseEvent& e)
 {
     if (! dragging) return;
-    const float dbPerPx = rangeDb / plotHeight * (e.mods.isShiftDown() ? 0.2f : 1.0f);
-    const float db = juce::jlimit (-60.0f, 0.0f, dragStartDb - (e.position.y - dragStartY) * dbPerPx);
+    const float db = juce::jlimit (-60.0f, 0.0f, dragStartDb - trail.move (e).y * rangeDb / plotHeight);
     auto& p = proc.param (ids::threshold);
     p.setValueNotifyingHost (p.convertTo0to1 (db));     // tick() follows it
 }
@@ -278,6 +286,7 @@ void HistoryView::mouseUp (const juce::MouseEvent&)
     if (! dragging) return;
     dragging = false;
     proc.param (ids::threshold).endChangeGesture();
+    st::gesture::nameStep (proc.param (ids::threshold), &proc.undoManager);
 }
 
 void HistoryView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -289,20 +298,15 @@ void HistoryView::mouseDoubleClick (const juce::MouseEvent& e)
 void HistoryView::resetThreshold()
 {
     auto& p = proc.param (ids::threshold);
-    proc.undoManager.beginNewTransaction ("Threshold");
     p.beginChangeGesture();
     p.setValueNotifyingHost (p.getDefaultValue());
     p.endChangeGesture();
+    st::gesture::nameStep (p, &proc.undoManager);
 }
 
 void HistoryView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! handleBounds().expanded (10.0f, 8.0f).contains (e.position)) return;
-    auto& p = proc.param (ids::threshold);
-    const float db = threshold() + (w.deltaY > 0 ? 0.5f : -0.5f);
-    p.beginChangeGesture();
-    p.setValueNotifyingHost (p.convertTo0to1 (juce::jlimit (-60.0f, 0.0f, db)));
-    p.endChangeGesture();
+    if (! dragging && handleBounds().expanded (10.0f, 8.0f).contains (e.position)) wheel.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
 }
 
 //==============================================================================
@@ -556,9 +560,10 @@ void SpectrumView::mouseMove (const juce::MouseEvent& e)
 void SpectrumView::mouseDown (const juce::MouseEvent& e)
 {
     if (! overHandle (e.position)) return;
+    beginStep (proc);
     dragging = true;
-    grabX = e.position.x - hzToX (juce::jmax (minHz, frequency()));
-    proc.undoManager.beginNewTransaction ("Side-chain high-pass");
+    dragStartX = hzToX (juce::jmax (minHz, frequency()));
+    trail.begin (e);
     proc.param (ids::scHighPass).beginChangeGesture();
 }
 
@@ -566,7 +571,7 @@ void SpectrumView::mouseDrag (const juce::MouseEvent& e)
 {
     if (! dragging) return;
     auto& p = proc.param (ids::scHighPass);
-    p.setValueNotifyingHost (p.convertTo0to1 (juce::jlimit (20.0f, 500.0f, xToHz (e.position.x - grabX))));
+    p.setValueNotifyingHost (p.convertTo0to1 (juce::jlimit (20.0f, 500.0f, xToHz (dragStartX + trail.move (e).x))));
     repaint();
 }
 
@@ -575,6 +580,7 @@ void SpectrumView::mouseUp (const juce::MouseEvent&)
     if (! dragging) return;
     dragging = false;
     proc.param (ids::scHighPass).endChangeGesture();
+    st::gesture::nameStep (proc.param (ids::scHighPass), &proc.undoManager);
     repaint();
 }
 
@@ -582,9 +588,16 @@ void SpectrumView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (! overHandle (e.position)) return;
     auto& p = proc.param (ids::scHighPass);
+    beginStep (proc);
     p.beginChangeGesture();
     p.setValueNotifyingHost (0.0f);
     p.endChangeGesture();
+    st::gesture::nameStep (p, &proc.undoManager);
+}
+
+void SpectrumView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (! dragging && overHandle (e.position)) wheel.turn (proc.param (ids::scHighPass), &proc.undoManager, e, w);
 }
 
 //==============================================================================

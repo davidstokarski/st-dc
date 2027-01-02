@@ -577,6 +577,7 @@ FooterBar::FooterBar (StDcProcessor& p)
 {
     quality.setFlatStyle (true);
     quality.setCaption ("Oversampling");
+    quality.setTakesWheel (false);      // it changes the latency
     quality.setTooltip ("Oversampling for the colour stage: less aliasing from Drive / FET distortion, adds latency");
     delta.setPressAndHold (true);
     delta.setTooltip ("Delta: hear only what compression takes away, without Drive and make-up gain. Click to switch it, or press and hold to listen until you let go.");

@@ -20,6 +20,33 @@ namespace
         p.undoManager.beginNewTransaction();
     }
 
+    // What a handle in a display does as a knob does it: a reset, a menu, a field to type in. Each is one undo step.
+    void setValue (StDcProcessor& p, juce::RangedAudioParameter& param, float normalised)
+    {
+        beginStep (p);
+        param.beginChangeGesture();
+        param.setValueNotifyingHost (normalised);
+        param.endChangeGesture();
+        st::gesture::nameStep (param, &p.undoManager);
+    }
+
+    void resetValue (StDcProcessor& p, juce::RangedAudioParameter& param) { setValue (p, param, param.getDefaultValue()); }
+
+    void showHandleMenu (juce::Component& over, StDcProcessor& p, juce::RangedAudioParameter& param)
+    {
+        st::showParameterMenu (over, param, [&p, &param] { resetValue (p, param); });
+    }
+
+    void typeValue (juce::Component& over, st::ValueEntry& entry, juce::Rectangle<float> area, StDcProcessor& p, juce::RangedAudioParameter& param)
+    {
+        entry.open (over, area.toNearestInt(), param.getText (param.getValue(), 32), [&p, &param] (const juce::String& typed)
+        {
+            if (const auto v = st::params::readValue (param, typed)) setValue (p, param, *v);
+        });
+    }
+
+    juce::String gesturesHelp() { return juce::String ("double-click it to type a value, ") + st::platform::kCmdKey + "- or " + st::platform::kAltKey + "-click resets."; }
+
     /** Pill handle: dark, outlined and faintly filled in warm white, with a light dash. `lit` 0..1 = pointed at or dragged. */
     void paintPill (juce::Graphics& g, juce::Rectangle<float> r, float lit)
     {
@@ -80,8 +107,7 @@ namespace
 
 HistoryView::HistoryView (StDcProcessor& p) : proc (p), reader (p.getEngine().history, 4096, 260.0f)
 {
-    setTooltip (juce::String ("Level history: input (soft body), output (line) and gain reduction (purple). Drag the threshold handle; double-click it to type a value, ")
-                + st::platform::kCmdKey + "-click resets.");
+    setTooltip ("Level history: input (soft body), output (line) and gain reduction (purple). Drag the threshold anywhere along its line; " + gesturesHelp());
     shownThreshold = threshold();
 }
 
@@ -131,6 +157,11 @@ float HistoryView::dbToY (float db) const
 }
 
 juce::Rectangle<float> HistoryView::handleBounds() const { return handleAt (threshold()); }
+
+bool HistoryView::hits (juce::Point<float> p) const
+{
+    return (p.x >= 0.0f && p.x < liveX && std::abs (p.y - dbToY (threshold())) < 8.0f) || handleBounds().expanded (6.0f, 5.0f).contains (p);
+}
 
 juce::Rectangle<float> HistoryView::handleAt (float db) const
 {
@@ -258,15 +289,16 @@ void HistoryView::paintEngine (juce::Graphics& g)
 
 void HistoryView::mouseMove (const juce::MouseEvent& e)
 {
-    hoverHandle = handleBounds().expanded (6.0f, 5.0f).contains (e.position);   // tick() eases to it
+    hoverHandle = hits (e.position);   // tick() eases to it
     setMouseCursor (hoverHandle ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
 }
 
 void HistoryView::mouseDown (const juce::MouseEvent& e)
 {
-    if (! handleBounds().expanded (6.0f, 5.0f).contains (e.position)) return;
+    if (! hits (e.position)) return;
+    if (e.mods.isPopupMenu()) { showHandleMenu (*this, proc, proc.param (ids::threshold)); return; }
+    if (e.mods.isCommandDown() || e.mods.isAltDown()) { resetValue (proc, proc.param (ids::threshold)); return; }
     beginStep (proc);
-    if (e.mods.isCommandDown() || e.mods.isAltDown()) { resetThreshold(); return; }
     dragging = true;
     dragStartDb = threshold();
     trail.begin (e);
@@ -293,22 +325,15 @@ void HistoryView::letGo()
 
 void HistoryView::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.mods.isCommandDown() || e.mods.isAltDown()) return;   // the two clicks have reset it
-    if (onTypeThreshold && handleBounds().expanded (6.0f, 5.0f).contains (e.position)) onTypeThreshold();
-}
-
-void HistoryView::resetThreshold()
-{
-    auto& p = proc.param (ids::threshold);
-    p.beginChangeGesture();
-    p.setValueNotifyingHost (p.getDefaultValue());
-    p.endChangeGesture();
-    st::gesture::nameStep (p, &proc.undoManager);
+    if (e.mods.isAnyModifierKeyDown() || e.mods.isPopupMenu() || ! hits (e.position)) return;
+    const auto pill = handleBounds();
+    const float y = pill.getCentreY() + (valueAbove.target > 0.5f ? -valueFromPill : valueFromPill);
+    typeValue (*this, valueEntry, juce::Rectangle<float> (62.0f, 20.0f).withCentre ({ pill.getCentreX(), y }), proc, proc.param (ids::threshold));
 }
 
 void HistoryView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (! wheel.goesOn (e) || ! wheelOnHandle) wheelOnHandle = handleBounds().expanded (10.0f, 8.0f).contains (e.position);
+    if (! wheel.goesOn (e) || ! wheelOnHandle) wheelOnHandle = hits (e.position);
     if (! dragging && wheelOnHandle) wheel.turn (proc.param (ids::threshold), &proc.undoManager, e, w);
 }
 
@@ -337,7 +362,8 @@ namespace
 SpectrumView::SpectrumView (StDcProcessor& p)
     : proc (p), input (p.preAnalyzer, spectrumOptions()), live (p.getEngine().history)
 {
-    setTooltip ("Input spectrum. Purple: what the compressor takes away right now. Drag the SC HPF handle to high-pass the side-chain; double-click turns it off.");
+    setTooltip ("Input spectrum. Purple: what the compressor takes away right now. Drag the SC HPF handle to high-pass the side-chain; " + gesturesHelp());
+    name.set (st::fonts::medium (11.1f), "SC HPF");
 }
 
 float SpectrumView::frequency() const { return proc.apvts.getRawParameterValue (ids::scHighPass)->load(); }
@@ -515,7 +541,6 @@ void SpectrumView::paintFilter (juce::Graphics& g)
         if (fading) g.endTransparencyLayer();
     }
 
-    name.set (st::fonts::medium (11.1f), "SC HPF");
     value.set (st::fonts::semibold (11.1f), isOn() ? juce::String (juce::roundToInt (hz)) + " Hz" : juce::String ("Off"));
     const float x = r.getX() + scNameFromHandle + (handle.getCentreX() - r.getX()) * out;
     name.draw (g, x, scHandleY, t.textFaint.interpolatedWith (t.text, 0.5f * lit));
@@ -563,6 +588,8 @@ void SpectrumView::mouseMove (const juce::MouseEvent& e)
 void SpectrumView::mouseDown (const juce::MouseEvent& e)
 {
     if (! overHandle (e.position)) return;
+    if (e.mods.isPopupMenu()) { showHandleMenu (*this, proc, proc.param (ids::scHighPass)); return; }
+    if (e.mods.isCommandDown() || e.mods.isAltDown()) { resetValue (proc, proc.param (ids::scHighPass)); return; }
     beginStep (proc);
     dragging = true;
     dragStartX = hzToX (juce::jmax (minHz, frequency()));
@@ -594,13 +621,10 @@ void SpectrumView::letGo()
 
 void SpectrumView::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (! overHandle (e.position)) return;
-    auto& p = proc.param (ids::scHighPass);
-    beginStep (proc);
-    p.beginChangeGesture();
-    p.setValueNotifyingHost (0.0f);
-    p.endChangeGesture();
-    st::gesture::nameStep (p, &proc.undoManager);
+    if (e.mods.isAnyModifierKeyDown() || e.mods.isPopupMenu() || ! overHandle (e.position)) return;
+    // where its value is written, with the handle out
+    const float x = handleBounds().getCentreX() + scNameFromHandle + name.getWidth();
+    typeValue (*this, valueEntry, { x, scHandleY - 9.0f, 50.0f, 18.0f }, proc, proc.param (ids::scHighPass));
 }
 
 void SpectrumView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)

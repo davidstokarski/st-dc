@@ -42,7 +42,7 @@ Plugin-specific notes:
   The strip may be rendered off screen by other ST plug-ins: knobs and self-handled clicks only.
 - Verify: `StDcPluginTests` (engine curves / timing, bypass + mix nulls per oversampling, stress over parts / engines
   / block sizes, side-chain, state, presets, multiview with the installed ST Sat / ST EQ AUs),
-  `--sound` (0.3.9's sound, block by block), `--listening` (Auto Gain, Delta, fast release, new instances), `--feel` (drags, Shift, wheel),
+  `--sound` (0.3.9's sound, block by block), `--listening` (Auto Gain, Delta, fast release, new instances), `--feel` (drags, Shift, wheel, what the handles answer to),
   `--auto-gain` (a table of how exact the measured Auto Gain is),
   `StDcPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stdc StAu`.
   Website videos: `StDcPluginTests --video <dir> [scene ...]` (`tests/VideoRender.cpp`, on the shell's

@@ -774,6 +774,23 @@ struct SnapshotApp : juce::JUCEApplicationBase
         snap->jobs.push_back ({ {}, "08_tom_delta_small", 0.75f, {} });
         snap->jobs.push_back ({ [&p] { setParam (p, ids::delta, 0.0f); }, "09_tom", 1.0f, {} });
 
+        // typing on the handles: the threshold beside the knee card, low down, and the side chain's high-pass
+        snap->jobs.push_back ({ [&p] { setParam (p, ids::threshold, -24.0f); }, "10_type_threshold", 1.0f, [] (juce::Component& ed)
+        {
+            auto& h = dynamic_cast<StDcEditor&> (ed).getHistory();
+            st::testing::doubleClick (h, { 300.0f, h.handleBounds().getCentreY() });
+        } });
+        snap->jobs.push_back ({ [&p] { setParam (p, ids::threshold, -46.5f); }, "11_type_threshold_low", 1.0f, [] (juce::Component& ed)
+        {
+            auto& h = dynamic_cast<StDcEditor&> (ed).getHistory();
+            st::testing::doubleClick (h, h.handleBounds().getCentre());
+        } });
+        snap->jobs.push_back ({ [&p] { setParam (p, ids::threshold, -24.0f); setParam (p, ids::scHighPass, 500.0f); }, "12_type_highpass", 1.0f, [] (juce::Component& ed)
+        {
+            auto& s = dynamic_cast<StDcEditor&> (ed).getSpectrum();
+            for (float x = 100.0f; x < 200.0f && st::testing::openField (s) == nullptr; x += 4.0f) st::testing::doubleClick (s, { x, 20.8f });
+        } });
+
         // the Drum Multiview with a kit: bus, kick (+ ST EQ, ST Sat), snare, toms, room; a vocal track is left out
         snap->jobs.push_back ({ [this, &p]
         {

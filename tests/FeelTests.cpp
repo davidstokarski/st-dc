@@ -163,6 +163,142 @@ void testDisplays()
     check (std::abs (w.p.param (ids::scHighPass).getValue() - before - 0.005f) < 0.001f, "a notch of the wheel is 0.5 % of its range");
 }
 
+/** The handles answer like knobs, the threshold anywhere along its line: type, reset, menu. */
+void testHandles()
+{
+    std::cout << "  typing, reset and menu on the handles\n";
+    // the host is asked for its items when a parameter's menu is made: so it can be seen without opening one
+    struct HostContext : juce::AudioProcessorEditorHostContext
+    {
+        std::unique_ptr<juce::HostProvidedContextMenu> getContextMenuForParameter (const juce::AudioProcessorParameter* p) const override
+        {
+            asked = dynamic_cast<const juce::AudioProcessorParameterWithID*> (p)->paramID;
+            return {};
+        }
+        mutable juce::String asked;
+    } host;
+    Window w;
+    w.ed->setHostContext (&host);
+    auto& h = w.e->getHistory();
+    auto& s = w.e->getSpectrum();
+    w.set (ids::scHighPass, 100.0f);
+    w.set (ids::threshold, -30.0f);
+    w.frames (60);
+
+    auto answers = [&] (juce::Component& c, const std::function<juce::Point<float>()>& place, const juce::String& id, float value, const juce::String& text, float typed, const juce::String& what)
+    {
+        const auto start = [&] { st::ValueEntry::closeAny(); st::pumpMessages (0.01); w.set (id, value); w.frames(); w.fresh(); };
+        const float standard = w.p.param (id).convertFrom0to1 (w.p.param (id).getDefaultValue());
+        for (const int mods : { (int) juce::ModifierKeys::commandModifier, (int) juce::ModifierKeys::altModifier })
+        {
+            start();
+            st::testing::click (c, place(), mods);
+            check (std::abs (w.plain (id) - standard) < 0.01f, what + (mods == juce::ModifierKeys::altModifier ? ": Alt" : ": Cmd") + "-click resets");
+            check (w.undoSteps() == 1 && std::abs (w.plain (id) - value) < 0.05f, what + ": one undo step");
+        }
+        start();
+        const auto at = place();
+        st::testing::click (c, at, juce::ModifierKeys::commandModifier);
+        c.mouseDoubleClick (mouseEvent (c, at, 2, juce::ModifierKeys::commandModifier));
+        check (st::testing::openField (c) == nullptr, what + ": two quick resets open no field");
+
+        start();
+        st::testing::doubleClick (c, place());
+        auto* field = st::testing::openField (c);
+        check (field != nullptr && std::abs (w.plain (id) - value) < 0.05f && c.getLocalBounds().contains (field->getBounds()), what + ": a double-click opens a field and changes nothing");
+        if (field != nullptr)
+        {
+            field->setText (text, false);
+            field->onReturnKey();
+            check (std::abs (w.plain (id) - typed) < 0.05f, what + ": " + text + " typed is " + juce::String (w.plain (id), 2));
+            check (w.undoSteps() == 1, what + ": typing is one undo step");
+        }
+        start();
+        st::testing::doubleClick (c, place());
+        if ((field = st::testing::openField (c)) != nullptr) field->onReturnKey();
+        check (w.undoSteps() == 0, what + ": a field left as it is changes nothing");
+    };
+    for (const float x : { 60.0f, 430.0f, 700.0f })
+        answers (h, [&h, x] { return juce::Point<float> (x, h.handleBounds().getCentreY()); }, ids::threshold, -30.0f, "-12,5", -12.5f, "the threshold's line at " + juce::String (x, 0));
+    answers (h, [&h] { return h.handleBounds().getCentre(); }, ids::threshold, -47.5f, "-20 dB", -20.0f, "its handle, low down");
+    answers (s, [&s] { return findHandle (s); }, ids::scHighPass, 100.0f, "250 Hz", 250.0f, "the side chain's handle");
+    answers (s, [&s] { return findHandle (s); }, ids::scHighPass, 500.0f, "off", 20.0f, "the side chain's handle at its end");
+    w.set (ids::scHighPass, 20.0f);
+    w.frames (60);
+    st::testing::doubleClick (s, findHandle (s));
+    check (st::testing::openField (s) != nullptr && st::testing::openField (s)->getX() > 64, "while it is off, its name opens the field as well, beside the name");
+    st::ValueEntry::closeAny();
+    st::pumpMessages (0.01);
+
+    // the line drags and turns where it is, and lets the rest of the display alone
+    w.set (ids::threshold, -30.0f);
+    w.set (ids::scHighPass, 100.0f);
+    w.frames (60);
+    const juce::Point<float> line (200.0f, h.handleBounds().getCentreY());
+    drag (h, line, { 0.0f, 40.0f });
+    w.frames();
+    check (std::abs (h.handleBounds().getCentreY() - line.y - 40.0f) < 1.0f, "the line stays under the pointer");
+    w.set (ids::threshold, -30.0f);
+    wheel (h, line, 5);
+    check (std::abs (w.plain (ids::threshold) + 29.0f) < 0.02f, "five notches on the line are 1 dB");
+    w.set (ids::threshold, -30.0f);
+    w.fresh();
+    for (const float away : { -14.0f, 14.0f })
+    {
+        drag (h, line.translated (0.0f, away), { 0.0f, 40.0f });
+        st::testing::doubleClick (h, line.translated (0.0f, away));
+        st::testing::click (h, line.translated (0.0f, away), juce::ModifierKeys::commandModifier);
+    }
+    check (std::abs (w.plain (ids::threshold) + 30.0f) < 0.01f && st::testing::openField (h) == nullptr && w.undoSteps() == 0, "beside the line nothing happens");
+
+   #if JUCE_MAC     // (there a menu opens a message later, and not at all when the window has gone by then)
+    for (auto& [c, at, id] : { std::tuple<juce::Component*, juce::Point<float>, juce::String> { &h, line, ids::threshold }, { &h, h.handleBounds().getCentre(), ids::threshold }, { &s, findHandle (s), ids::scHighPass } })
+    {
+        host.asked.clear();
+        const float before = w.plain (id);
+        drag (*c, at, { 30.0f, 30.0f }, juce::ModifierKeys::rightButtonModifier);
+        check (host.asked == id && juce::exactlyEqual (w.plain (id), before), id + ": a right-click opens its menu and moves nothing");
+    }
+    host.asked.clear();
+    h.mouseDown (mouseEvent (h, line.translated (0.0f, 40.0f), 1, juce::ModifierKeys::rightButtonModifier));
+    check (host.asked.isEmpty(), "none away from the line");
+   #endif
+    w.ed->setHostContext (nullptr);
+    w.ed.reset();
+}
+
+/** Oversampling changes the latency: never by a stray turn of the wheel. Bypass is no part of the sound. */
+void testLatencyAndBypass()
+{
+    std::cout << "  the wheel over Oversampling; Bypass over presets and A / B\n";
+    Window w;
+    auto* quality = w.find (ids::quality);
+    auto* character = w.find (ids::character);
+    check (quality != nullptr && character != nullptr, "both menus are there");
+    if (quality == nullptr || character == nullptr) return;
+    w.set (ids::quality, 1.0f);
+    w.set (ids::character, 1.0f);
+    for (auto* c : { quality, character }) wheel (*c, c->getLocalBounds().toFloat().getCentre(), 1);
+    check (std::abs (w.plain (ids::quality) - 1.0f) < 0.01f, "the wheel leaves Oversampling alone");
+    check (std::abs (w.plain (ids::character)) < 0.01f, "and turns Character");
+
+    for (const float on : { 1.0f, 0.0f })
+    {
+        w.set (ids::bypass, on);
+        w.p.presets.loadPreset (2);
+        check (std::abs (w.plain (ids::bypass) - on) < 0.01f, juce::String ("a preset leaves Bypass ") + (on > 0.5f ? "on" : "off"));
+        w.p.ab.select (1);
+        st::pumpMessages (0.01);
+        w.set (ids::bypass, 1.0f - on);
+        w.p.ab.select (0);
+        st::pumpMessages (0.01);
+        check (std::abs (w.plain (ids::bypass) - 1.0f + on) < 0.01f, "A / B leave it as it is");
+        w.p.ab.select (1);
+        st::pumpMessages (0.01);
+        w.p.ab.select (0);
+    }
+}
+
 void testControls()
 {
     std::cout << "  knobs and chips\n";
@@ -333,6 +469,8 @@ int runFeelTests (int& numChecks)
     std::cout << "Feel\n";
     checks = failures = 0;
     testDisplays();
+    testHandles();
+    testLatencyAndBypass();
     testControls();
     testClosedWhileHeld();
     testWheel();

@@ -45,7 +45,7 @@ at the top left of the level display.
 
 - **Drum Part** (left): picks the engine and loads that part's starting point (one undo step; right-click a part to
   switch the engine but keep your settings). Automating the Drum Part parameter only switches the engine.
-- **Input, Threshold, Ratio, Knee, Range** — the threshold is also a handle on the level display.
+- **Input, Threshold, Ratio, Knee, Range** — the threshold is also a line on the level display: take it anywhere along its length.
 - **Attack, Release** with **Auto** release (programme-dependent: short hits recover fast, sustained compression slowly). Release goes
   down to 0.1 ms: below 5 ms the same knob moves a second parameter, so automation from older versions means what it did.
 - **Drive** with **Character** (Tube / Tape / Transformer): analog-modelled saturation after the compressor, on top
@@ -58,13 +58,16 @@ at the top left of the level display.
   input.
 - Footer: **Oversampling** (Off / 2x / 4x for the colour stage), level display **Range** and **Time**,
   **Drum Multiview**, **Delta**, **Bypass**. Delta plays only what the compression takes away, without Drive and make-up gain: click to
-  switch it, or press and hold to listen until you let go. Presets and A/B leave it alone.
-- Drag any handle, line or knob; Shift makes it fine. The wheel moves decibels by 0.2 a notch, other values by half a percent.
+  switch it, or press and hold to listen until you let go. Presets and A/B leave Delta and Bypass as they are.
+- Gestures, as everywhere in the family, on every knob, on the threshold's line and on the SC HPF handle: drag to change, Shift to drag
+  finely, the wheel for small steps (0.2 dB a notch, other values half a percent; Shift a quarter of it), double-click to type a value,
+  Cmd-click (Ctrl-click on Windows and Linux) or Option-click (Alt-click) to reset, right-click for the menu. In a menu the wheel goes to
+  the next entry, but not in Oversampling, which changes the latency.
 
 ## Display
 
 - **Level history**: input as a dark fill, output as a light fill with a line, gain reduction as a purple
-  trace hanging from the top, newest at the right; dashed threshold with a draggable handle.
+  trace hanging from the top, newest at the right; the threshold is a line with a handle.
 - **Knee**: the running engine's transfer curve with the live detector level riding it.
 - **Meters**: In / GR / Out with peak hold.
 - **Spectrum** (FFT) of the input with the compression on top of it: the purple band is what the compressor is taking

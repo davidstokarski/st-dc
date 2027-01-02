@@ -49,8 +49,8 @@ StDcProcessor::StDcProcessor()
     std::vector<float> fresh;
     for (auto* p : getParameters()) fresh.push_back (p->getValue());
     presets.slotRestored (fresh);
-    // listening to what the compressor takes away is no part of the sound: presets and A/B leave it alone
-    presets.keepParameters = ab.keepParameters = { ids::delta };
+    // listening to what the compressor takes away, or without it, is no part of the sound: presets and A/B leave both alone
+    presets.keepParameters = ab.keepParameters = { ids::bypass, ids::delta };
     apvts.addParameterListener (ids::quality, this);
 }
 

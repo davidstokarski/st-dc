@@ -24,8 +24,9 @@ private:
 
 //==============================================================================
 /** The main display (level history), see HistoryRaster: input, output and gain reduction (purple) on one dB scale,
-    newest at the right. The threshold is a warm-white line with a pill handle: drag it vertically,
-    double-click types a value, Cmd-click (Ctrl on Windows) or Alt-click resets. The running engine is named at the top left.
+    newest at the right. The threshold is a warm-white line with a pill handle: anywhere along it, drag it vertically, double-click
+    to type a value, Cmd-click (Ctrl on Windows) or Alt-click to reset, right-click for its menu. The running engine is named at
+    the top left.
 
     Its background is transparent, it lies behind everything else, and its parts have fixed places in the window, so
     give it getDesignBounds(). */
@@ -37,9 +38,6 @@ public:
 
     /** Where it goes in the window (design px): from under the header down, the dB numbers included. */
     static juce::Rectangle<int> getDesignBounds() { return { 0, 43, 960, 509 }; }
-
-    /** Double-click on the threshold handle: open the text entry for the threshold (the editor has the dial for it). */
-    std::function<void()> onTypeThreshold;
 
     void tick (double dt);
     /** dB shown from the top (0 dB) to the bottom (-range). */
@@ -85,6 +83,7 @@ private:
     st::PointerTrail trail;
     st::WheelTurn wheel;
     bool wheelOnHandle = false;         // where its turn began
+    st::ValueEntry valueEntry;
     float shownThreshold = 1.0f;        // only tick() moves it, and has both places painted: the parameter can change at any time, also in between
     int shownEngine = -1, pictures = 0;
     EdgedText value;
@@ -100,9 +99,10 @@ private:
     float threshold() const;
     float dbToY (float db) const;
     juce::Rectangle<float> handleAt (float db) const;
+    /** Is the threshold there: its line, all along, or the handle? */
+    bool hits (juce::Point<float>) const;
     float gridStep() const noexcept { return rangeDb <= 30.0f ? 3.0f : (rangeDb <= 50.0f ? 6.0f : 12.0f); }
     juce::Rectangle<int> thresholdArea() const;
-    void resetThreshold();
     void letGo();
     bool updateRaster();
     void layoutChip();
@@ -114,7 +114,7 @@ private:
 //==============================================================================
 /** Input spectrum (FFT) with the amount of compression on top of it: the band between the input spectrum and the
     input minus the current gain reduction is lit purple. The side-chain high-pass is drawn as a dotted curve with a
-    pill handle (drag sideways; double-click turns it off). While it is off only its name shows; point at it and the
+    pill handle (drag sideways; double-click, Cmd- or Alt-click and right-click as for the threshold). While it is off only its name shows; point at it and the
     handle comes out. It paints only its contents: the glass below is a st::FrostPane of the same size. */
 class SpectrumView : public juce::Component, public juce::SettableTooltipClient
 {
@@ -148,6 +148,7 @@ private:
     st::PointerTrail trail;
     st::WheelTurn wheel;
     bool wheelOnHandle = false;
+    st::ValueEntry valueEntry;
     float shownHz = 0.0f;
     st::Animated lit, out;              // handle pointed at or dragged; handle visible
     EdgedText name, value;

@@ -33,7 +33,6 @@ StDcEditor::StDcEditor (StDcProcessor& p)
     header.setBufferedToImage (true);
     header.toFront (false);
 
-    history.onTypeThreshold = [this] { if (auto* dial = controls.getKnob (ids::threshold)) dial->showTextEntry(); };
     footer.onMultiView = [this] { toggleMultiView(); };
     footer.onDisplayChanged = [this] (float r, float s) { setDisplay (r, s); };
     setDisplay ((float) (double) proc.uiState.getProperty ("displayRange", 48.0), (float) (double) proc.uiState.getProperty ("displaySeconds", 4.0));

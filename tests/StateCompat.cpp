@@ -355,6 +355,13 @@ void expectValues (StDcProcessor& p, const Released& rel, const Released::State&
     }
 }
 
+/** A preset loaded over the "dense" session, which is bypassed: Bypass stays on, which is the one thing that isn't as released. */
+void expectPreset (StDcProcessor& p, const Released& rel, const Released::State& state, const juce::String& what)
+{
+    expectValues (p, rel, state, what, kReloadTolerance, { ids::bypass });
+    check (p.param (ids::bypass).getValue() > 0.5f, what + ": Bypass stays on");
+}
+
 bool hasButton (juce::Component& c, const juce::String& text)
 {
     if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->getButtonText() == text) return true;
@@ -636,7 +643,7 @@ void testPresets (const Released& rel)
         load (q, session ("dense"));
         st::pumpMessages (0.01);
         check (q.presets.loadPresetFile (temp.getFile()), what + " loads");
-        expectValues (q, rel, rel.states.at ("preset_saved"), what + " has the old values");
+        expectPreset (q, rel, rel.states.at ("preset_saved"), what + " has the old values");
         expectNothingNew (q, rel, what);
         expectUi (q, Saved (session ("dense")), what + " leaves the window alone");
         check (q.presets.getCurrentName() == "My Drums", what + " name");
@@ -659,8 +666,9 @@ void testPresets (const Released& rel)
         for (auto& r : rel.params)
         {
             const auto it = old.values.find (r.id);
-            // the one thing that isn't as released: Init begins with the channels linked by half, as a new instance does
-            const double v = old.name == "Init" && r.id == ids::stereoLink ? 50.0 : it == old.values.end() ? r.defPlain : it->second;
+            // the two things that aren't as released: Init begins with the channels linked by half, as a new instance does, and
+            // the session's Bypass stays on
+            const double v = r.id == ids::bypass ? 1.0 : old.name == "Init" && r.id == ids::stereoLink ? 50.0 : it == old.values.end() ? r.defPlain : it->second;
             t.isNear (p.apvts.getRawParameterValue (r.id)->load(), v, plainTolerance (r, v, kReloadTolerance), r.id);
         }
     }
@@ -695,7 +703,7 @@ void testPresetFolder (const Released& rel)
             check (found, what + ": the session finds it");
             load (p, session ("dense", version));
             check (found && p.presets.loadPreset (i), what + ": it loads from the list");
-            expectValues (p, rel, rel.states.at ("preset_saved"), what);
+            expectPreset (p, rel, rel.states.at ("preset_saved"), what);
         }
         presetRoot.getChildFile ("Stokarski Studios/ST DC/My Drums.stpreset").deleteFile();
     }

@@ -23,9 +23,14 @@ Plugin-specific notes:
   Feedback engines (FET, Opto, Vari-Mu) solve their output-detecting curve so the steady state equals
   `Compressor::staticGainDb` (what the knee display draws); keep that true (tests check it). `Source/dsp/Saturation.*`
   is the colour stage (engine colour + Drive), `Source/dsp/Engine.*` the whole path (input → side-chain HPF →
-  gain → oversampled colour → make-up → latency-aligned mix → output → bypass) plus the `st::LevelHistory` the
+  gain → oversampled colour → make-up → latency-aligned mix → measured Auto Gain → output → Delta → bypass) plus the `st::LevelHistory` the
   displays read (gain change is always <= 0 here). Oversampling changes re-prepare on the message thread
   (`applyQualityChange`).
+- Auto Gain: `auto_gain_mode` is the estimate by the curve (the default, for sessions up to 0.3.9) or `st::dsp::LoudnessMatch`, which
+  a new instance and every factory preset use (`StDcProcessor` constructor, `prepareState`). What it has learned goes with the session
+  (`addToSession`), and renders begin from it, so they repeat. Delta = mix x (input - input x gain): no colour, no make-up. Both run
+  in `Engine::finish`, only while they are needed; without them the path is the one of 0.3.9 to the last bit (`--sound`).
+  `release_fast` counts while `release` is at its 5 ms (`st::Knob::setLowerRange`).
 - UI: `Source/ui/Display.*` (level history, spectrum with GR band and side-chain handle, knee, meters),
   `Source/ui/Panels.*` (drum-part selector, control bar, footer), `Source/ui/Strip.*` (ST DC's multiview module),
   `Source/PluginEditor.*`. The level-history classes (`st::LevelHistory`, `st::HistoryReader`, `st::SmoothScroll`,
@@ -35,6 +40,8 @@ Plugin-specific notes:
   The strip may be rendered off screen by other ST plug-ins: knobs and self-handled clicks only.
 - Verify: `StDcPluginTests` (engine curves / timing, bypass + mix nulls per oversampling, stress over parts / engines
   / block sizes, side-chain, state, presets, multiview with the installed ST Sat / ST EQ AUs),
+  `--sound` (0.3.9's sound, block by block), `--listening` (Auto Gain, Delta, fast release, new instances), `--feel` (drags, Shift, wheel),
+  `--auto-gain` (a table of how exact the measured Auto Gain is),
   `StDcPluginTests --snapshot <dir>` (look at the PNGs), `auval -v aufx Stdc StAu`.
   Website videos: `StDcPluginTests --video <dir> [scene ...]` (`tests/VideoRender.cpp`, on the shell's
   `st_shell/testing/st_video.h`): scenes snare-punch, room-crush, and reel (no pointer: 5.3 s of it from 1.5 s is ST DC's segment

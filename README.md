@@ -46,15 +46,20 @@ at the top left of the level display.
 - **Drum Part** (left): picks the engine and loads that part's starting point (one undo step; right-click a part to
   switch the engine but keep your settings). Automating the Drum Part parameter only switches the engine.
 - **Input, Threshold, Ratio, Knee, Range** — the threshold is also a handle on the level display.
-- **Attack, Release** with **Auto** release (programme-dependent: short hits recover fast, sustained compression slowly).
+- **Attack, Release** with **Auto** release (programme-dependent: short hits recover fast, sustained compression slowly). Release goes
+  down to 0.1 ms: below 5 ms the same knob moves a second parameter, so automation from older versions means what it did.
 - **Drive** with **Character** (Tube / Tape / Transformer): analog-modelled saturation after the compressor, on top
   of the colour each engine brings by itself. Tube grows even harmonics into the note, Tape gives way at loud highs first, and
   Transformer works hardest on the lows.
-- **Mix** (parallel compression, latency aligned), **Output** with **Auto Gain**.
-- **Link** (stereo link), **SC HPF** (side-chain high-pass, also a handle on the spectrum), **External** side-chain
+- **Mix** (parallel compression, latency aligned), **Output** with **Auto Gain**: it measures the loudness before and after and keeps them
+  the same, so you hear what the compression does and not that it got louder. Right-click it to estimate the gain from the curve
+  instead, as versions up to 0.3.9 did; sessions from those keep the estimate.
+- **Link** (stereo link, 50 % in a new instance), **SC HPF** (side-chain high-pass, also a handle on the spectrum), **External** side-chain
   input.
 - Footer: **Oversampling** (Off / 2x / 4x for the colour stage), level display **Range** and **Time**,
-  **Drum Multiview**, **Bypass**.
+  **Drum Multiview**, **Delta**, **Bypass**. Delta plays only what the compression takes away, without Drive and make-up gain: click to
+  switch it, or press and hold to listen until you let go. Presets and A/B leave it alone.
+- Drag any handle, line or knob; Shift makes it fine. The wheel moves decibels by 0.2 a notch, other values by half a percent.
 
 ## Display
 

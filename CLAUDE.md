@@ -28,7 +28,8 @@ Plugin-specific notes:
   (`applyQualityChange`).
 - Auto Gain: `auto_gain_mode` is the estimate by the curve (the default, for sessions up to 0.3.9) or `st::dsp::LoudnessMatch`, which
   a new instance and every factory preset use (`StDcProcessor` constructor, `prepareState`). What it has learned goes with the session
-  (`addToSession`), and renders begin from it, so they repeat. Delta = mix x (input - input x gain): no colour, no make-up. Both run
+  (`addToSession`), and renders begin from it, so they repeat. When a control moves, `Engine::follow` says what that will
+  do, by the curve and by how much of it the gain has reached until now; what comes after the measurement (Output, Delta) is none of that. Delta = mix x (input - input x gain): no colour, no make-up. Both run
   in `Engine::finish`, only while they are needed; without them the path is the one of 0.3.9 to the last bit (`--sound`).
   `release_fast` counts while `release` is at its 5 ms (`st::Knob::setLowerRange`).
 - UI: `Source/ui/Display.*` (level history, spectrum with GR band and side-chain handle, knee, meters),

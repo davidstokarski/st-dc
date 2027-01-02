@@ -277,7 +277,7 @@ void testWheel()
     w.ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
     st::pumpMessages (0.06);
     w.frames (60);
-    auto turn = [&w] (juce::Component& c, juce::Point<float> at, int notches, int mods = 0) { st::testing::turnWheel (*w.ed, c, at, notches, mods, [&w] { w.frames (2); }); };
+    auto turn = [&w] (juce::Component& c, juce::Point<float> at, int notches, int mods = 0) { st::testing::turnWheel (c, at, notches, [&w] { st::pumpMessages (0.005); w.frames (2); }, mods); };
     auto& h = w.e->getHistory();
     auto& s = w.e->getSpectrum();
     h.setRangeDb (24.0f);

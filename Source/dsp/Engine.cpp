@@ -59,6 +59,8 @@ void Engine::beginFromLearned() noexcept
     const auto g = getLearned();
     match.start (g.match);
     levels = g.levels;
+    heardSince = history.getWritten();
+    lastGuess = {};
     follow (keptFor, settings);
     if (! settings.measured) return;
     makeupDb.store (match.getGainDb(), std::memory_order_relaxed);
@@ -110,11 +112,42 @@ void Engine::follow (const EngineSettings& was, const EngineSettings& now) noexc
             return st::dsp::gainToDb (1.0f + s.mix * (wet - 1.0f));
         });
     };
-    const float guessWas = st::dsp::LevelSpread::reachFor (was.comp.attackMs), guessNow = st::dsp::LevelSpread::reachFor (now.comp.attackMs);
-    const float reach = levels.reachAt (curveOf (was, 0.0f), guessWas), then = juce::jlimit (0.05f, 1.2f, reach * guessNow / guessWas);
-    match.expect (gainOf (now, shift, then) - gainOf (was, 0.0f, reach), doubt);
-    const float will = then * curveOf (now, shift);
-    levels.move (shift, then, will, std::exp (-0.7f * std::abs (will - st::dsp::powerToDb (levels.gained))) * (1.0f - doubt));
+    // how far the gain gets along it: by what the detector has heard lately, or by the attack alone
+    auto guess = [this] (const EngineSettings& s, float up)
+    {
+        const auto t = Compressor::timingOf (s.comp);
+        const float r = s.externalSidechain ? 0.0f : levels.reachIn (history, heardSince, [&] (float db) { return Compressor::staticGainDb (db + up, s.comp); }, t.attackMs, t.releaseMs, t.feedback);
+        return r > 0.0f ? r : st::dsp::LevelSpread::reachFor (t.attackMs);
+    };
+    const auto time = Compressor::timingOf (now.comp);
+    const std::uint32_t at = history.getWritten();
+    const float asked = curveOf (was, 0.0f);
+    float reach, then;
+    // (Drive and Mix leave the gain as it is, and are there at once)
+    const bool moves = ! juce::exactlyEqual (shift, 0.0f) || ! (was.comp == now.comp) || ! juce::exactlyEqual (was.scHighPassHz, now.scHighPassHz) || was.externalSidechain != now.externalSidechain;
+    if (moves)
+    {
+        // (while a control is dragged, what was worked out for the step before, as long as there is nothing newer to go by)
+        const float guessed = lastGuess.reach > 0.0f && lastGuess.at == at ? lastGuess.reach : guess (was, 0.0f);
+        lastGuess = { guess (now, shift), at };
+        reach = levels.reachAt (asked, guessed);
+        then = juce::jlimit (0.05f, 1.2f, levels.reachAt (asked, guessed, true) * lastGuess.reach / guessed);
+    }
+    else
+        reach = then = levels.reachAt (asked, st::dsp::LevelSpread::reachFor (time.attackMs));
+    const float attack = moves ? time.attackMs : 0.0f, release = moves ? time.releaseMs : 0.0f;
+    const float change = gainOf (now, shift, then) - gainOf (was, 0.0f, reach), gain = match.getGainDb();
+    match.expect (change, doubt, juce::jlimit (0.1f, 0.6f, 0.001f * (change < 0.0f ? 4.0f * attack : 2.0f * release)));
+    if (moves)
+    {
+        const float will = then * curveOf (now, shift);
+        levels.move (shift, then, will, std::exp (-0.7f * std::abs (will - st::dsp::powerToDb (levels.gained))) * (1.0f - doubt));
+    }
+    // more gain comes in step with the compressor, so that nothing it hasn't caught yet jumps out
+    if (! now.autoGain || match.getGainDb() <= gain) return;
+    matchGain.setRampLength ((int) (fs * 0.001 * juce::jlimit (80.0f, 300.0f, 3.0f * attack)));
+    matchGain.setTarget (st::dsp::dbToGain (match.getGainDb()));
+    matchGain.setRampLength ((int) (fs * 0.001 * fadeMs));
 }
 
 //==============================================================================
@@ -148,7 +181,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
     detector.setSize (channels, maxBlock, false, true, true);
 
     for (auto* s : { &inGain, &outGain, &makeup, &mixAmount, &bypassAmount, &matchGain, &deltaAmount })
-        s->prepare (fs, 20.0);
+        s->prepare (fs, fadeMs);
     match.prepare (fs);
 
     frameLength = juce::jmax (16, juce::roundToInt (fs * 0.004));

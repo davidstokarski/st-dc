@@ -275,6 +275,7 @@ void testAutoGainMoved()
     const double fs = 48000.0;
     const Stereo silence { std::vector<float> (48000), std::vector<float> (48000) };
     const auto drums = signals::all()[1].make (fs, 8.0), voice = signals::all()[3].make (fs, 8.0), music = signals::all()[6].make (fs, 8.0);
+    auto louder = [&] (const Stereo& out, const Stereo& in, double a, double b) { return (float) (signals::loudness (out, (int) (a * fs), (int) (b * fs), fs) - signals::loudness (in, (int) (a * fs), (int) (b * fs), fs)); };
     auto one = [] (float threshold, float attack)
     {
         EngineSettings s;
@@ -330,19 +331,83 @@ void testAutoGainMoved()
                    + juce::String (learned, 2) + " to " + juce::String (none, 2) + " to " + juce::String (again, 2) + " dB");
         }
 
-    // a control under automation doesn't make the gain swim
-    auto s = one (-30.0f, 10.0f);
-    Ready r (s);
-    run (r.e, drums);
-    float lo = 100.0f, hi = -100.0f;
-    run (r.e, drums, [&] (int at)
+    // a control under automation: the gain goes along with what it does, so that the loudness moves hardly more than without
     {
-        s.comp.attackMs = 10.0f + 2.0f * (float) std::sin (at * 1.0e-4);
-        r.e.setSettings (s);
-        lo = juce::jmin (lo, r.e.makeupDb.load());
-        hi = juce::jmax (hi, r.e.makeupDb.load());
-    });
-    check (hi - lo < 1.0f, "an automated attack moves the gain by " + juce::String (hi - lo, 2) + " dB");
+        float moves[2] {}, least = 100.0f, most = -100.0f;
+        for (const bool automated : { false, true })
+        {
+            auto s = one (-30.0f, 10.0f);
+            Ready r (s);
+            run (r.e, drums);
+            const auto out = run (r.e, drums, [&] (int at)
+            {
+                s.comp.attackMs = 10.0f + (automated ? 2.0f * (float) std::sin (at * 1.0e-4) : 0.0f);
+                r.e.setSettings (s);
+                least = juce::jmin (least, r.e.makeupDb.load());
+                most = juce::jmax (most, r.e.makeupDb.load());
+            });
+            float lo = 100.0f, hi = -100.0f;
+            for (double t = 0.0; t <= 7.0; t += 0.25)
+            {
+                const float off = louder (out, drums, t, t + 1.0);
+                lo = juce::jmin (lo, off);
+                hi = juce::jmax (hi, off);
+            }
+            moves[automated ? 1 : 0] = hi - lo;
+        }
+        check (moves[1] < moves[0] + 0.8f, "an automated attack: the loudness moves by " + juce::String (moves[1], 2) + " LU, " + juce::String (moves[0], 2) + " without");
+        check (most - least < 2.0f, "the gain itself by " + juce::String (most - least, 2) + " dB");
+    }
+
+    // from nothing, or hardly anything, to a lot of compression: what the detector has heard says how far the gain is going to get
+    for (int signal : { 0, 1, 5, 6 })
+        for (float attack : { 1.0f, 10.0f, 100.0f })
+            for (const auto& [from, to] : { std::pair { 0.0f, -40.0f }, { -12.0f, -30.0f } })
+            {
+                const auto& what = signals::all()[(size_t) signal];
+                const auto in = what.make (fs, 8.0);
+                auto s = one (from, attack);
+                Ready r (s);
+                run (r.e, in);
+                s.comp.thresholdDb = to;
+                r.e.setSettings (s);
+                const auto out = run (r.e, in);
+                const float first = louder (out, in, 0.0, 1.0), then = louder (out, in, 1.0, 2.0), later = louder (out, in, 3.0, 6.0);
+                check (first < 4.5f && then < 2.0f && then > -4.0f && std::abs (later) < 1.6f, juce::String (what.name) + ", attack " + juce::String (attack, 0) + " ms, threshold " + juce::String (from, 0) + " to " + juce::String (to, 0) + ": "
+                       + juce::String (first, 2) + " LU in the first second, " + juce::String (then, 2) + " in the next, " + juce::String (later, 2) + " later");
+            }
+}
+
+/** Delta, Output, Bypass and the Auto Gain switch are no change of what is measured: after them it is as if they had never been
+    touched. */
+void testNothingForgotten()
+{
+    std::cout << "  measured Auto Gain, switches beside it\n";
+    const auto in = signals::all()[6].make (48000.0, 6.0);
+    static const char* const names[] = { "Delta", "Output", "Bypass", "Auto Gain" };
+    for (int quality : { 0, 2 })
+        for (int what = 0; what < 4; ++what)
+        {
+            EngineSettings s;
+            s.autoGain = s.measured = true;
+            s.comp = comp (Algorithm::fet, -30.0f);
+            s.drive = 0.3f;
+            s.mix = 0.8f;
+            Ready still (s, quality), touched (s, quality);
+            const auto want = run (still.e, in);
+            const auto out = run (touched.e, in, [&] (int at)
+            {
+                if (at != 64 * 1500 && at != 64 * 2500) return;
+                const bool on = at == 64 * 1500;
+                if (what == 0) s.delta = on;
+                if (what == 1) s.outputDb = on ? 7.0f : 0.0f;
+                if (what == 2) s.bypass = on;
+                if (what == 3) s.autoGain = ! on;
+                touched.e.setSettings (s);
+            });
+            check (worst (out, want, 0, 64 * 2540) <= 0.0f && touched.e.getLearned().toString() == still.e.getLearned().toString(),
+                   juce::String (names[what]) + " there and back leaves nothing behind, oversampling " + juce::String (quality) + " (" + juce::String (worst (out, want, 0, 64 * 2540), 9) + ")");
+        }
 }
 
 //==============================================================================
@@ -613,6 +678,7 @@ int runListeningTests (int& numChecks)
     testDelta();
     testAutoGain();
     testAutoGainMoved();
+    testNothingForgotten();
     testBadInput();
     testReleaseBelowFive();
     testNewInstance();

@@ -51,6 +51,9 @@ public:
 
     /** Programme-independent estimate of the make-up gain (dB) for Auto Gain. */
     static float autoMakeupDb (const CompSettings&) noexcept;
+    /** The times an engine makes of the knobs, and whether it hears its own output. */
+    struct Timing { float attackMs, releaseMs; bool feedback; };
+    static Timing timingOf (const CompSettings&) noexcept;
 
     /** Engine colour (saturation that comes with the engine) for a gain reduction of grDb: 0..~0.5. */
     static float colourAmount (Algorithm, float grDb) noexcept;

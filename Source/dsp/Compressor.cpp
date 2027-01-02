@@ -329,20 +329,36 @@ float Compressor::coeff (float ms) const noexcept
     return ms <= 0.0f ? 1.0f : (float) (1.0 - std::exp (-1.0 / ((double) ms * 0.001 * fs)));
 }
 
+Compressor::Timing Compressor::timingOf (const CompSettings& s) noexcept
+{
+    float attack = s.attackMs, release = s.releaseMs;
+    switch (s.algorithm)
+    {
+        case Algorithm::fet:      attack = juce::jmax (0.02f, attack); break;
+        case Algorithm::fetAll:   attack = juce::jmax (0.1f, attack); release *= 0.6f; break;
+        case Algorithm::opto:     attack = juce::jmax (2.0f, attack); break;
+        case Algorithm::variMu:   attack = juce::jmax (1.0f, attack); break;
+        case Algorithm::busVca:
+        case Algorithm::punchVca: break;
+    }
+    return { attack, release, isFeedback (s.algorithm) };
+}
+
 void Compressor::setSettings (const CompSettings& s) noexcept
 {
     settings = s;
-    feedback = isFeedback (s.algorithm);
-
-    float attack = s.attackMs, release = s.releaseMs, rmsMs = 5.0f;
+    const auto timing = timingOf (s);
+    const float attack = timing.attackMs, release = timing.releaseMs;
+    feedback = timing.feedback;
+    float rmsMs = 5.0f;
     switch (s.algorithm)
     {
         case Algorithm::busVca:   rmsBlend = 0.5f; rmsMs = 5.0f; break;
         case Algorithm::punchVca: rmsBlend = 1.0f; rmsMs = 8.0f; break;
-        case Algorithm::fet:      rmsBlend = 0.0f; attack = juce::jmax (0.02f, attack); break;
-        case Algorithm::fetAll:   rmsBlend = 0.0f; attack = juce::jmax (0.1f, attack); release *= 0.6f; break;
-        case Algorithm::opto:     rmsBlend = 0.6f; rmsMs = 10.0f; attack = juce::jmax (2.0f, attack); break;
-        case Algorithm::variMu:   rmsBlend = 0.6f; rmsMs = 6.0f; attack = juce::jmax (1.0f, attack); break;
+        case Algorithm::fet:      rmsBlend = 0.0f; break;
+        case Algorithm::fetAll:   rmsBlend = 0.0f; break;
+        case Algorithm::opto:     rmsBlend = 0.6f; rmsMs = 10.0f; break;
+        case Algorithm::variMu:   rmsBlend = 0.6f; rmsMs = 6.0f; break;
     }
 
     attCoeff = coeff (attack);

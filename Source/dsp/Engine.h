@@ -95,6 +95,9 @@ private:
     std::atomic<bool> newlyGiven { false };    // ...which has come with setLearned(), for the settings as they are then
     std::atomic<bool> fromSilence { false };
     EngineSettings keptFor;                    // otherwise for these
+    std::uint32_t heardSince = 0;              // the first frame of the history that belongs to it
+    struct Guess { float reach = 0.0f; std::uint32_t at = 0; };
+    Guess lastGuess;                           // how far the gain gets along its curve, and the frame that was worked out in
     using Numbers = std::array<std::atomic<float>, LearnedGain::size>;
     Numbers kept {}, given {};                 // the audio thread's own, and what setLearned() brings: neither overwrites the other
 
@@ -104,6 +107,7 @@ private:
 
     juce::AudioBuffer<float> dry, detector, taken;
     std::vector<float> inGainRamp;
+    static constexpr double fadeMs = 20.0;
     double fs = 48000.0;
     int maxBlock = 64, channels = 2, quality = 0, latency = 0;
     float lastHpf = -1.0f, lastColour = 0.0f;

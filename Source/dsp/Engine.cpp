@@ -7,7 +7,7 @@ namespace stdc
 juce::String LearnedGain::toString() const
 {
     juce::StringArray a;
-    for (float v : { match.gainDb, match.levelDb, match.seconds, levels.middle, levels.variance, levels.weight }) a.add (juce::String (v));
+    for (float v : { match.gainDb, match.levelDb, match.seconds, levels.middle, levels.variance, levels.weight, levels.reach, levels.gained, levels.gainedWeight }) a.add (juce::String (v));
     return a.joinIntoString (" ");
 }
 
@@ -15,45 +15,50 @@ LearnedGain LearnedGain::fromString (const juce::String& text)
 {
     const auto a = juce::StringArray::fromTokens (text, " ", {});
     LearnedGain g;
-    if (a.size() != 6) return g;
+    if (a.size() != size) return g;
     auto at = [&a] (int i, float lo, float hi) { const float v = a[i].getFloatValue(); return std::isfinite (v) ? juce::jlimit (lo, hi, v) : lo; };
     g.match = { at (0, st::dsp::LoudnessMatch::leastDb, st::dsp::LoudnessMatch::mostDb), at (1, -120.0f, 60.0f), at (2, 0.0f, (float) st::dsp::LoudnessMatch::memory) };
-    g.levels = { at (3, -120.0f, 60.0f), at (4, 0.0f, 2500.0f), at (5, 0.0f, 1.0e6f) };
+    g.levels = { at (3, -120.0f, 60.0f), at (4, 0.0f, 2500.0f), at (5, 0.0f, 1.0e6f), at (6, 0.0f, 1.2f), at (7, 0.0f, 1.0e6f), at (8, 0.0f, 1.0e6f) };
     return g;
 }
 
 LearnedGain Engine::getLearned() const noexcept
 {
-    auto at = [this] (size_t i) { return kept[i].load (std::memory_order_relaxed); };
-    return { { at (0), at (1), at (2) }, { at (3), at (4), at (5) } };
+    const auto& from = newlyGiven ? given : kept;
+    auto at = [&from] (size_t i) { return from[i].load (std::memory_order_relaxed); };
+    return { { at (0), at (1), at (2) }, { at (3), at (4), at (5), at (6), at (7), at (8) } };
 }
 
 void Engine::setLearned (const LearnedGain& g) noexcept
 {
-    store (g);
+    store (given, g);
     newlyGiven = true;
     newStart = true;
 }
 
-void Engine::store (const LearnedGain& g) noexcept
+void Engine::store (Numbers& to, const LearnedGain& g) noexcept
 {
     size_t i = 0;
-    for (float v : { g.match.gainDb, g.match.levelDb, g.match.seconds, g.levels.middle, g.levels.variance, g.levels.weight }) kept[i++].store (v, std::memory_order_relaxed);
+    for (float v : { g.match.gainDb, g.match.levelDb, g.match.seconds, g.levels.middle, g.levels.variance, g.levels.weight, g.levels.reach, g.levels.gained, g.levels.gainedWeight }) to[i++].store (v, std::memory_order_relaxed);
 }
 
 void Engine::keepLearned() noexcept
 {
     if (newStart) return;             // (somebody has just given us something newer)
-    store ({ match.getLearned(), levels });
+    store (kept, { match.getLearned(), levels });
     keptFor = settings;
 }
 
 void Engine::beginFromLearned() noexcept
 {
+    if (newlyGiven.exchange (false))
+    {
+        for (size_t i = 0; i < kept.size(); ++i) kept[i].store (given[i].load (std::memory_order_relaxed), std::memory_order_relaxed);
+        keptFor = settings;
+    }
     const auto g = getLearned();
     match.start (g.match);
     levels = g.levels;
-    if (newlyGiven.exchange (false)) keptFor = settings;
     follow (keptFor, settings);
     if (! settings.measured) return;
     makeupDb.store (match.getGainDb(), std::memory_order_relaxed);
@@ -65,28 +70,51 @@ void Engine::setOffline (bool b) noexcept
     if (b != std::exchange (offline, b)) newStart = true;
 }
 
-/** A control has moved: what it does to the loudness of the wet signal, by the curve over the levels the detector has heard, so that
-    the measured gain is right at once. */
+/** What can't be worked out of a change of settings: 0..1, in proportion to how far a control moves. */
+static float unforeseen (const EngineSettings& a, const EngineSettings& b) noexcept
+{
+    if (a.comp.algorithm != b.comp.algorithm || a.externalSidechain != b.externalSidechain) return 0.5f;
+    auto octaves = [] (float x, float y) { return std::abs (std::log2 (juce::jmax (0.01f, y) / juce::jmax (0.01f, x))); };
+    const float far = octaves (a.comp.attackMs, b.comp.attackMs) + octaves (a.comp.releaseMs, b.comp.releaseMs) + octaves (a.scHighPassHz, b.scHighPassHz)
+                      + (a.comp.autoRelease != b.comp.autoRelease ? 1.0f : 0.0f) + 2.0f * std::abs (a.comp.stereoLink - b.comp.stereoLink);
+    return 0.15f * juce::jmin (1.0f, far);
+}
+
+/** A control has moved: what it does to the loudness of the wet signal, so that the measured gain is right at once. By the curve over
+    the levels the detector has heard, as far as the gain has followed that curve until now. The levels move along, so the next
+    change goes on from there, also when nothing has played in between. */
 void Engine::follow (const EngineSettings& was, const EngineSettings& now) noexcept
 {
-    if (was == now || ! match.knowsAnything()) return;
+    // (what comes after the measurement, or is only listened to, changes nothing it goes by)
+    auto before = was;
+    before.outputDb = now.outputDb;
+    before.autoGain = now.autoGain;
+    before.measured = now.measured;
+    before.delta = now.delta;
+    before.bypass = now.bypass;
+    if (before == now) return;
+    const float doubt = unforeseen (was, now);
+    if (levels.weight <= 0.0f) { match.expect (0.0f, doubt); return; }
+
     const float shift = now.externalSidechain ? 0.0f : now.inputDb - was.inputDb;
-    auto gainOf = [this] (const EngineSettings& s, float up)
+    // what the gain alone does, its detector `up` dB above the levels...
+    auto curveOf = [this] (const EngineSettings& s, float up) { return levels.through ([&] (float db) { return Compressor::staticGainDb (db + up, s.comp); }); };
+    // ...and with Drive and Mix
+    auto gainOf = [this] (const EngineSettings& s, float up, float reach)
     {
         return levels.through ([&] (float db)
         {
-            const float in = db + up, gr = Compressor::staticGainDb (in, s.comp);
+            const float in = db + up, gr = reach * Compressor::staticGainDb (in, s.comp);
             // (a detector hears peaks: the signal itself is about 6 dB lower)
             const float wet = st::dsp::dbToGain (gr + Saturator::expectedGainDb (s.character, s.drive, in + gr - 6.0f));
             return st::dsp::gainToDb (1.0f + s.mix * (wet - 1.0f));
         });
     };
-    float doubt = 0.0f;                 // what can't be foreseen
-    if (was.comp.algorithm != now.comp.algorithm || was.externalSidechain != now.externalSidechain) doubt = 0.5f;
-    else if (! juce::exactlyEqual (was.comp.attackMs, now.comp.attackMs) || ! juce::exactlyEqual (was.comp.releaseMs, now.comp.releaseMs) || was.comp.autoRelease != now.comp.autoRelease
-             || ! juce::exactlyEqual (was.comp.stereoLink, now.comp.stereoLink) || ! juce::exactlyEqual (was.scHighPassHz, now.scHighPassHz)) doubt = 0.15f;
-    match.expect (levels.weight > 0.0f ? gainOf (now, shift) - gainOf (was, 0.0f) : 0.0f, doubt);
-    levels.middle += shift;
+    const float guessWas = st::dsp::LevelSpread::reachFor (was.comp.attackMs), guessNow = st::dsp::LevelSpread::reachFor (now.comp.attackMs);
+    const float reach = levels.reachAt (curveOf (was, 0.0f), guessWas), then = juce::jlimit (0.05f, 1.2f, reach * guessNow / guessWas);
+    match.expect (gainOf (now, shift, then) - gainOf (was, 0.0f, reach), doubt);
+    const float will = then * curveOf (now, shift);
+    levels.move (shift, then, will, std::exp (-0.7f * std::abs (will - st::dsp::powerToDb (levels.gained))) * (1.0f - doubt));
 }
 
 //==============================================================================
@@ -445,7 +473,7 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
 
     // ---- make-up, mix, output, bypass (fused with outPeak). Old sessions depend on the last bit here
     float outPeak = 0.0f;
-    if (matching || deltaRuns) outPeak = finish (d, numCh, n, inGainMoves, inGainNow);
+    if (matching || deltaRuns) outPeak = finish (d, numCh, n, inGainMoves, inGainNow, grMean);
     else
     {
         const float* raw[2] = { dry.getReadPointer (0), numCh > 1 ? dry.getReadPointer (1) : nullptr };
@@ -536,8 +564,8 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     }
 }
 
-/** The end of the path with the measured Auto Gain or Delta in use; returns the output's peak. */
-float Engine::finish (float* const* d, int numCh, int n, bool inGainMoves, float inGainNow) noexcept
+/** The end of the path with the measured Auto Gain or Delta in use; returns the output's peak. `grMean`: the block's mean gain change (dB). */
+float Engine::finish (float* const* d, int numCh, int n, bool inGainMoves, float inGainNow, float grMean) noexcept
 {
     using namespace st::dsp;
     const float* raw[2] = { dry.getReadPointer (0), numCh > 1 ? dry.getReadPointer (1) : nullptr };
@@ -581,7 +609,7 @@ float Engine::finish (float* const* d, int numCh, int n, bool inGainMoves, float
         const bool moved = match.measure (raw, d, numCh, n, inGain.getCurrent());
         const float det = comp.getDetectorDb();
         levels.add (det, settings.externalSidechain ? (float) match.getLastPower() : det > LoudnessMatch::gateDb ? dbToGain (2.0f * det) : 0.0f,
-                    1.0f - (float) n / (float) (fs * LoudnessMatch::memory));
+                    1.0f - (float) n / (float) (fs * LoudnessMatch::memory), grMean);
         if (moved)
         {
             makeupDb.store (match.getGainDb(), std::memory_order_relaxed);

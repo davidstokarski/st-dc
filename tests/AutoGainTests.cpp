@@ -268,6 +268,83 @@ void testAutoGain()
     }
 }
 
+/** The measured gain while a control moves: where it is going to be once it has heard the new sound, and never a jump into loud sound. */
+void testAutoGainMoved()
+{
+    std::cout << "  measured Auto Gain, moved and automated\n";
+    const double fs = 48000.0;
+    const Stereo silence { std::vector<float> (48000), std::vector<float> (48000) };
+    const auto drums = signals::all()[1].make (fs, 8.0), voice = signals::all()[3].make (fs, 8.0), music = signals::all()[6].make (fs, 8.0);
+    auto one = [] (float threshold, float attack)
+    {
+        EngineSettings s;
+        s.autoGain = s.measured = true;
+        s.comp = comp (Algorithm::busVca, threshold, 10.0f, attack);
+        return s;
+    };
+
+    // many small moves are one large one, also while nothing plays
+    for (int what = 0; what < 4; ++what)
+    {
+        static const char* const names[] = { "input down", "input up", "the threshold down", "Mix down" };
+        float gain[2] {};
+        for (int way = 0; way < 2; ++way)
+        {
+            auto s = one (what == 1 ? 0.0f : -20.0f, 5.0f);
+            Ready r (s);
+            run (r.e, music);
+            const int steps = way == 0 ? 1 : 400;
+            run (r.e, silence, [&] (int at)
+            {
+                const float x = (float) (at / 64 + 1) / (float) steps;
+                if (x > 1.0f) return;
+                if (what < 2)  s.inputDb = (what == 0 ? -24.0f : 24.0f) * x;
+                if (what == 2) s.comp.thresholdDb = -20.0f - 30.0f * x;
+                if (what == 3) s.mix = 1.0f - 0.8f * x;
+                r.e.setSettings (s);
+            });
+            gain[way] = r.e.makeupDb.load();
+            run (r.e, music);
+            const float settled = r.e.makeupDb.load();
+            // (from hardly any compression to a lot of it: nobody knows how much the attack will let through, so rather too little)
+            check (gain[way] - settled < 2.5f && settled - gain[way] < (what == 2 ? 5.5f : 2.5f), juce::String (names[what]) + (way == 0 ? ", at once" : ", dragged") + " in silence: the gain is there when it plays (" + juce::String (gain[way], 2) + " dB, " + juce::String (settled, 2) + " later)");
+        }
+        check (std::abs (gain[0] - gain[1]) < 0.3f, juce::String (names[what]) + ": dragged as at once");
+    }
+
+    // a slow attack lets through half of what the curve would take: the ratio up to 1 takes away the gain that was there, not more
+    for (auto* in : { &drums, &voice })
+        for (float attack : { 30.0f, 100.0f })
+        {
+            auto s = one (-40.0f, attack);
+            Ready r (s);
+            run (r.e, *in);
+            const float learned = r.e.makeupDb.load();
+            s.comp.ratio = 1.0f;
+            r.e.setSettings (s);
+            const float none = r.e.makeupDb.load();
+            s.comp.ratio = 10.0f;
+            r.e.setSettings (s);
+            const float again = r.e.makeupDb.load();
+            check (std::abs (none) < 2.0f && std::abs (again - learned) < 1.0f, juce::String (in == &drums ? "drums" : "voice") + ", attack " + juce::String (attack, 0) + " ms: ratio 10 to 1 and back, "
+                   + juce::String (learned, 2) + " to " + juce::String (none, 2) + " to " + juce::String (again, 2) + " dB");
+        }
+
+    // a control under automation doesn't make the gain swim
+    auto s = one (-30.0f, 10.0f);
+    Ready r (s);
+    run (r.e, drums);
+    float lo = 100.0f, hi = -100.0f;
+    run (r.e, drums, [&] (int at)
+    {
+        s.comp.attackMs = 10.0f + 2.0f * (float) std::sin (at * 1.0e-4);
+        r.e.setSettings (s);
+        lo = juce::jmin (lo, r.e.makeupDb.load());
+        hi = juce::jmax (hi, r.e.makeupDb.load());
+    });
+    check (hi - lo < 1.0f, "an automated attack moves the gain by " + juce::String (hi - lo, 2) + " dB");
+}
+
 //==============================================================================
 /** Engines that hear peaks get faster all the way down to 0.1 ms; Punch VCA and Opto hear an average over 8 and 10 ms and are
     never back before that is. None of them rings. */
@@ -367,6 +444,34 @@ Stereo play (StDcProcessor& p, const Stereo& in, int block = 512)
         p.processBlock (b, midi);
     }
     return out;
+}
+
+/** What is broken for a moment is forgotten soon: the sound after it, also when a control moves then, is as it was. */
+void testBadInput()
+{
+    std::cout << "  broken input\n";
+    const auto music = signals::all()[6].make (48000.0, 6.0);
+    for (const bool measured : { true, false })
+        for (float bad : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1.0e30f, 1.0e12f, 100.0f })
+        {
+            StDcProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            setPlain (p, ids::autoGain, 1.0f);
+            setPlain (p, ids::autoGainMode, measured ? 1.0f : 0.0f);
+            setPlain (p, ids::threshold, -30.0f);
+            auto loudness = [&] { return (float) signals::loudness (play (p, music), 0, (int) music[0].size(), 48000.0); };
+            loudness();
+            const float before = loudness(), gain = p.getEngine().makeupDb.load();
+            play (p, { std::vector<float> (9600, bad), std::vector<float> (9600, bad) });
+            loudness();
+            loudness();
+            setPlain (p, ids::ratio, 4.1f);
+            const float after = loudness(), then = p.getEngine().makeupDb.load();
+            // (not a number fails as well)
+            check (std::abs (after - before) < 1.0f && std::abs (then - gain) < 1.5f, juce::String (measured ? "measured" : "estimated") + ", after " + juce::String (bad) + " at the input: "
+                   + juce::String (after, 2) + " LUFS with " + juce::String (then, 2) + " dB of gain, " + juce::String (before, 2) + " with " + juce::String (gain, 2) + " before");
+        }
 }
 
 int presetNamed (StDcProcessor& p, const juce::String& wanted)
@@ -507,6 +612,8 @@ int runListeningTests (int& numChecks)
     checks = failures = 0;
     testDelta();
     testAutoGain();
+    testAutoGainMoved();
+    testBadInput();
     testReleaseBelowFive();
     testNewInstance();
     numChecks += checks;

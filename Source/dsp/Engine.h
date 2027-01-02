@@ -27,6 +27,7 @@ struct LearnedGain
 {
     st::dsp::LoudnessMatch::Learned match;
     st::dsp::LevelSpread levels;
+    static constexpr int size = 9;             // numbers
 
     bool isEmpty() const noexcept { return match.seconds <= 0.0f; }
     juce::String toString() const;
@@ -91,10 +92,11 @@ private:
     st::dsp::LevelSpread levels;               // what the detector hears while it is loud
     bool offline = false;
     std::atomic<bool> newStart { false };      // begin from what is kept
-    std::atomic<bool> newlyGiven { false };    // that came with setLearned(), for the settings as they are then
+    std::atomic<bool> newlyGiven { false };    // ...which has come with setLearned(), for the settings as they are then
     std::atomic<bool> fromSilence { false };
     EngineSettings keptFor;                    // otherwise for these
-    std::array<std::atomic<float>, 6> kept {};
+    using Numbers = std::array<std::atomic<float>, LearnedGain::size>;
+    Numbers kept {}, given {};                 // the audio thread's own, and what setLearned() brings: neither overwrites the other
 
     st::dsp::DelayLine deltaDelay;             // past the oversampling
     bool deltaRuns = false;
@@ -113,11 +115,11 @@ private:
 
     void applySettings() noexcept;
     void updateSidechainFilter() noexcept;
-    float finish (float* const* d, int numCh, int n, bool inGainMoves, float inGainNow) noexcept;
+    float finish (float* const* d, int numCh, int n, bool inGainMoves, float inGainNow, float grMean) noexcept;
 
     void beginFromLearned() noexcept;
     void keepLearned() noexcept;
-    void store (const LearnedGain&) noexcept;
+    static void store (Numbers&, const LearnedGain&) noexcept;
     void follow (const EngineSettings& was, const EngineSettings& now) noexcept;
 };
 

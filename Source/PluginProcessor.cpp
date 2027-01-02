@@ -147,14 +147,16 @@ void StDcProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 
     auto sanitize = [] (float* p, int n) noexcept
     {
+        // what is no number or far too loud (+80 dB) is a fault somewhere before, and would stay in the detector and the Auto Gain
+        constexpr float most = 1.0e4f;
         st::dsp::Float4 acc = st::dsp::four (0.0f);
         int i = 0;
-        for (; i + 4 <= n; i += 4) acc += st::dsp::load4 (p + i);
+        for (; i + 4 <= n; i += 4) acc += st::dsp::magnitude (st::dsp::load4 (p + i));
         float sum = st::dsp::lane (acc, 0) + st::dsp::lane (acc, 1) + st::dsp::lane (acc, 2) + st::dsp::lane (acc, 3);
-        for (; i < n; ++i) sum += p[i];
-        if (! std::isfinite (sum))
+        for (; i < n; ++i) sum += std::abs (p[i]);
+        if (! (sum < most))
             for (int k = 0; k < n; ++k)
-                if (! std::isfinite (p[k])) p[k] = 0.0f;
+                p[k] = std::isfinite (p[k]) ? juce::jlimit (-most, most, p[k]) : 0.0f;
     };
     for (int c = 0; c < channels; ++c) sanitize (main.getWritePointer (c), total);
 

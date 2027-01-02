@@ -34,6 +34,10 @@ either side; undo and redo, also over drum parts; three window sizes with their 
 Range and Time are native menus, which the capture can't click: they are put where the editor keeps them, then the editor opens
 with them and writes them itself.
 
+`sound-0.3.9.csv.gz` is newer and stands on its own: 217 renders by 0.3.9 (tag `v0.3.9`, st-shell `f4e80da`), 200 random settings of every engine,
+character and oversampling and the factory presets, with parameters that move on the way; latency, level, and a hash every 8 blocks.
+`../SoundTests.cpp` has the settings. It was printed by `--record-sound` of that file, built into 0.3.9; never print it with newer code.
+
 ## Exact or with a tolerance
 
 - Optimised arm64 Mac builds (the references' own arithmetic): loaded values and every block of sound must be identical. Values that

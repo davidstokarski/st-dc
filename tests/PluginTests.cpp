@@ -634,6 +634,11 @@ static void testGestures()
 int runStateCompat (int& numChecks, bool sideBySide);   // StateCompat.cpp
 int runPictureTests (int& numChecks);                   // PictureTests.cpp
 int runWindowTests (int& numChecks);
+int runSoundTests (int& numChecks);                     // SoundTests.cpp
+void recordSound();
+int runListeningTests (int& numChecks);                 // AutoGainTests.cpp
+void printAutoGain();
+int runFeelTests (int& numChecks);                      // FeelTests.cpp
 
 static int runTests()
 {
@@ -650,6 +655,9 @@ static int runTests()
         int checks = 0;
         failures += runPictureTests (checks);
         failures += runWindowTests (checks);
+        failures += runSoundTests (checks);
+        failures += runListeningTests (checks);
+        failures += runFeelTests (checks);
         failures += runStateCompat (checks, false);
     }
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURES") << "\n";
@@ -663,7 +671,7 @@ namespace
 struct Snapshotter : juce::Timer
 {
     struct Job { std::function<void()> setup; juce::String name; float scale = 1.0f;
-                 std::function<void (juce::Component&)> afterOpen; int ticks = 70; };
+                 std::function<void (juce::Component&)> afterOpen; int ticks = 70; float level = 0.9f; };
     StDcProcessor& p;
     juce::File dir;
     std::vector<Job> jobs;
@@ -681,7 +689,7 @@ struct Snapshotter : juce::Timer
             if (index >= jobs.size()) { stopTimer(); juce::JUCEApplicationBase::quit(); return; }
             if (jobs[index].setup) jobs[index].setup();
             bool f = true;
-            runNoise (p, 220, 1024, f, 2, 0.9f, 0.015f);   // ~4.7 s of hits, so the level history is full
+            runNoise (p, 220, 1024, f, 2, jobs[index].level, 0.015f);   // ~4.7 s of hits, so the level history is full
             ed.reset (p.createEditor());
             ed->setSize (juce::roundToInt ((float) StDcEditor::designWidth * jobs[index].scale),
                          juce::roundToInt ((float) StDcEditor::designHeight * jobs[index].scale));
@@ -690,7 +698,7 @@ struct Snapshotter : juce::Timer
         }
 
         bool f = true;
-        runNoise (p, 4, 256, f, 2, 0.9f, 0.015f);   // drum-like hits over a low floor
+        runNoise (p, 4, 256, f, 2, jobs[index].level, 0.015f);   // drum-like hits over a low floor
 
         if (! opened && ticks > 6 && jobs[index].afterOpen) { jobs[index].afterOpen (*ed); opened = true; }
 
@@ -746,11 +754,25 @@ struct SnapshotApp : juce::JUCEApplicationBase
         snapshotDir.createDirectory();
 
         snap = std::make_unique<Snapshotter> (p, snapshotDir);
+        snap->jobs.push_back ({ [&p] { p.selectRole ((int) Role::snare); setParam (p, ids::threshold, -30.0f); }, "00_readme", 1.0f, {}, 70, 0.4f });     // docs/screenshot.png
         snap->jobs.push_back ({ [&p] { p.selectRole ((int) Role::snare); }, "01_snare_fet", 1.0f, {} });
         snap->jobs.push_back ({ [&p] { p.selectRole ((int) Role::bus); }, "02_bus_vca", 1.0f, {} });
         snap->jobs.push_back ({ [&p] { p.selectRole ((int) Role::room); setParam (p, ids::quality, 1.0f); p.applyQualityChange(); }, "03_room_fetall", 1.0f, {} });
         snap->jobs.push_back ({ [&p] { p.selectRole ((int) Role::cymbals); setParam (p, ids::engine, 6.0f); }, "04_cymbals_override", 1.0f, {} });
         snap->jobs.push_back ({ [&p] { p.selectRole ((int) Role::kick); }, "05_kick_small", 0.75f, {} });
+
+        snap->jobs.push_back ({ [&p] { p.selectRole ((int) Role::tom); setParam (p, ids::release, 5.0f); setParam (p, ids::releaseFast, 0.8f); setParam (p, ids::delta, 1.0f); }, "07_tom_delta", 1.0f, [] (juce::Component& ed)
+        {
+            auto& controls = dynamic_cast<StDcEditor&> (ed).getControlBar();     // (the value shows under a knob that is pointed at)
+            std::function<void (juce::Component&)> point = [&] (juce::Component& c)
+            {
+                if (auto* k = dynamic_cast<st::Knob*> (&c); k != nullptr && k->getParameter().paramID == ids::release) k->mouseEnter (st::testing::mouseEvent (*k, {}));
+                for (auto* child : c.getChildren()) point (*child);
+            };
+            point (controls);
+        } });
+        snap->jobs.push_back ({ {}, "08_tom_delta_small", 0.75f, {} });
+        snap->jobs.push_back ({ [&p] { setParam (p, ids::delta, 0.0f); }, "09_tom", 1.0f, {} });
 
         // the Drum Multiview with a kit: bus, kick (+ ST EQ, ST Sat), snare, toms, room; a vocal track is left out
         snap->jobs.push_back ({ [this, &p]
@@ -819,6 +841,17 @@ int main (int argc, char** argv)
         std::cout << checks << " checks, " << failed << " failures\n";
         return failed == 0 ? 0 : 1;
     }
+    if (args.contains ("--record-sound")) { juce::ScopedJuceInitialiser_GUI gui; recordSound(); return 0; }
+    if (args.contains ("--auto-gain")) { juce::ScopedJuceInitialiser_GUI gui; printAutoGain(); return 0; }
+    for (auto& [option, run] : { std::pair { "--sound", runSoundTests }, { "--listening", runListeningTests }, { "--feel", runFeelTests } })
+        if (args.contains (option))
+        {
+            juce::ScopedJuceInitialiser_GUI gui;
+            int checks = 0;
+            const int failed = run (checks);
+            std::cout << checks << " checks, " << failed << " failures\n";
+            return failed == 0 ? 0 : 1;
+        }
     if (args.contains ("--state-compat"))
     {
         juce::ScopedJuceInitialiser_GUI gui;

@@ -302,6 +302,35 @@ void expectUi (StDcProcessor& p, const Saved& old, const juce::String& what)
     }
 }
 
+/** What has come since is at its default: the estimated Auto Gain, no Delta, no release below 5 ms. */
+void expectNothingNew (StDcProcessor& p, const Released& rel, const juce::String& what)
+{
+    Tally t (what + ": parameters added since the release are at their default");
+    for (int i = (int) rel.params.size(); i < p.getParameters().size(); ++i)
+        if (auto* q = ranged (p.getParameters()[i])) t.add (std::abs (q->getValue() - q->getDefaultValue()) < 1.0e-6f, q->paramID);
+}
+
+/** A saved state without the parameters that the released version didn't have. */
+juce::String releasedXml (const juce::String& stateXml, const Released& rel)
+{
+    const auto xml = juce::parseXML (stateXml);
+    if (xml == nullptr) return {};
+    for (int i = xml->getNumChildElements(); --i >= 0;)
+    {
+        auto* e = xml->getChildElement (i);
+        if (std::none_of (rel.params.begin(), rel.params.end(), [e] (auto& q) { return q.id == e->getStringAttribute ("id"); })) xml->removeChildElement (e, true);
+    }
+    return xml->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader());
+}
+
+/** As a new instance of the released version began: the channels linked all the way, Auto Gain by the curve. */
+void beginAsReleased (StDcProcessor& p)
+{
+    compat::set (p, { { ids::stereoLink, 100.0f }, { ids::autoGainMode, 0.0f } });
+    p.apvts.copyState();
+    p.undoManager.clearUndoHistory();
+}
+
 /** Plain values after a second trip: relative to the value, or to the range around 0. */
 double plainTolerance (const Released::Param& r, double value, double tolerance)
 {
@@ -375,7 +404,7 @@ void testParameters (const Released& rel)
     check (p.getBusCount (true) == 2 && p.getBusCount (false) == 1 && p.getBus (true, 1)->getName() == "Sidechain" && ! p.getBus (true, 1)->isEnabledByDefault(),
            "a main input and output and a side chain that is off by default");
     const auto& params = p.getParameters();
-    check (params.size() == (int) rel.params.size(), "20 parameters, now " + juce::String (params.size()));
+    check (params.size() >= (int) rel.params.size(), "the 20 released parameters and what came after them, now " + juce::String (params.size()));
     Tally order ("same parameters at the same index"), names ("parameter names"), ranges ("ranges"), steps ("number of steps"), defaults ("defaults"),
           text ("text at fixed points of the range"), typed ("text typed in"), choices ("choices"), hostIds ("host IDs (VST3 / AU automation)"),
           labels ("units"), groups ("parameter groups"), flags ("automatable, version hint");
@@ -432,6 +461,7 @@ void testStates (const Released& rel, const juce::String& version)
         check (compat::prepare (p), name + ": stereo");
         load (p, blob);
         expectValues (p, rel, was, name + " loads with the old values", kValueTolerance);
+        expectNothingNew (p, rel, name);
         expectUi (p, old, name);
         st::pumpMessages (0.02);   // stateRestored, the oversampling and latency change
         check (p.getLatencySamples() == was.latency, name + " latency " + juce::String (p.getLatencySamples()) + ", was " + juce::String (was.latency));
@@ -449,8 +479,8 @@ void testStates (const Released& rel, const juce::String& version)
         // save -> load -> save
         const auto again = save (p);
         const Saved a (again);
-        if (sameArithmetic) check (hashOf (a.stateXml) == was.resaved, name + " saved again is what " + version + " saves, to the last digit");
-        check (a.plain.size() == rel.params.size(), name + " saves every parameter");
+        if (sameArithmetic) check (hashOf (releasedXml (a.stateXml, rel)) == was.resaved, name + " saved again is what " + version + " saves, to the last digit");
+        check (std::all_of (rel.params.begin(), rel.params.end(), [&a] (auto& r) { return a.plain.count (r.id) == 1; }), name + " saves every parameter");
         check (a.presetName == old.presetName && a.presetIndex == old.presetIndex, name + " keeps its preset");
         {
             StDcProcessor q;
@@ -473,7 +503,7 @@ void testStates (const Released& rel, const juce::String& version)
                 load (q, blob);
                 st::pumpMessages (0.05);
                 expectValues (q, rel, was, name + " loaded with the window open", kValueTolerance);
-                if (sameArithmetic) check (hashOf (compat::stateXml (save (q))) == was.resaved, name + " loaded with the window open saves what " + version + " saves");
+                if (sameArithmetic) check (hashOf (releasedXml (compat::stateXml (save (q)), rel)) == was.resaved, name + " loaded with the window open saves what " + version + " saves");
                 check (q.getLatencySamples() == was.latency, name + " latency when loaded with the window open");
             }
         }
@@ -507,7 +537,7 @@ void testStates (const Released& rel, const juce::String& version)
 }
 
 /** The same work done in this build ends in the same session: drum parts, presets, A / B, undo, the window. */
-void testSameWork()
+void testSameWork (const Released& rel)
 {
     std::cout << "  the same work\n";
     for (auto& s : compat::sessions())
@@ -515,10 +545,12 @@ void testSameWork()
         if (s.savesPreset) continue;   // would write to the user's preset folder
         StDcProcessor p;
         compat::prepare (p);
+        beginAsReleased (p);
         s.make (p);
         st::pumpMessages (0.01);
         const Saved old (session (s.name)), now (save (p));
-        if (sameArithmetic) check (now.stateXml == old.stateXml, s.name + " made again saves the same parameters:\n    " + now.stateXml + "\n  was\n    " + old.stateXml);
+        const auto xml = releasedXml (now.stateXml, rel);
+        if (sameArithmetic) check (xml == old.stateXml, s.name + " made again saves the same parameters:\n    " + xml + "\n  was\n    " + old.stateXml);
         else
         {
             Tally t (s.name + " made again");
@@ -605,6 +637,7 @@ void testPresets (const Released& rel)
         st::pumpMessages (0.01);
         check (q.presets.loadPresetFile (temp.getFile()), what + " loads");
         expectValues (q, rel, rel.states.at ("preset_saved"), what + " has the old values");
+        expectNothingNew (q, rel, what);
         expectUi (q, Saved (session ("dense")), what + " leaves the window alone");
         check (q.presets.getCurrentName() == "My Drums", what + " name");
         st::pumpMessages (0.01);
@@ -626,7 +659,8 @@ void testPresets (const Released& rel)
         for (auto& r : rel.params)
         {
             const auto it = old.values.find (r.id);
-            const double v = it == old.values.end() ? r.defPlain : it->second;
+            // the one thing that isn't as released: Init begins with the channels linked by half, as a new instance does
+            const double v = old.name == "Init" && r.id == ids::stereoLink ? 50.0 : it == old.values.end() ? r.defPlain : it->second;
             t.isNear (p.apvts.getRawParameterValue (r.id)->load(), v, plainTolerance (r, v, kReloadTolerance), r.id);
         }
     }
@@ -980,8 +1014,8 @@ void testOldBinary (const Released& rel, const juce::String& version)
         for (auto* q : p.getParameters()) now.push_back ({ hostIdOf (ranged (q)->paramID), q->getVersionHint() });
         std::sort (now.begin(), now.end(), [] (auto a, auto b) { return a.hint != b.hint ? a.hint < b.hint : a.id < b.id; });
         const auto was = old.list();
-        check (was.size() == now.size(), "the AU's parameter list has " + juce::String ((int) now.size()) + " entries, had " + juce::String ((int) was.size()));
-        Tally list ("the AU's parameter list is the released one");
+        check (was.size() == rel.params.size() && now.size() >= was.size(), "the AU's parameter list has " + juce::String ((int) now.size()) + " entries, had " + juce::String ((int) was.size()));
+        Tally list ("the AU's parameter list begins with the released one");
         for (size_t i = 0; i < was.size(); ++i) list.add (i < now.size() && now[i].id == was[i], "position " + juce::String ((int) i));
     }
 
@@ -1063,7 +1097,9 @@ void testOldBinary (const Released& rel, const juce::String& version)
     for (int i = 0; i < (isFirstOrLast (version) ? 28 : 7); ++i)
     {
         StDcProcessor p;
-        for (auto* q : p.getParameters()) q->setValueNotifyingHost (random.nextFloat());
+        for (auto& r : rel.params) p.param (r.id).setValueNotifyingHost (random.nextFloat());
+        beginAsReleased (p);                                                             // (what the released one can't do, it can't play either)
+        p.param (ids::stereoLink).setValueNotifyingHost (random.nextFloat());
         p.param (ids::role).setValueNotifyingHost ((float) (i % kNumRoles) / (float) (kNumRoles - 1));
         if (i < kNumRoles) p.param (ids::engine).setValueNotifyingHost (0.0f);          // every part with its own engine, then any
         p.param (ids::threshold).setValueNotifyingHost (0.7f * random.nextFloat());      // enough to do
@@ -1096,7 +1132,7 @@ int runStateCompat (int& numChecks, bool sideBySide)
     const Released released;
     testParameters (released);
     for (auto* v : kVersions) testStates (released, v);
-    testSameWork();
+    testSameWork (released);
     testAbAndUndo (released);
     testPresets (released);
     testPresetFolder (released);

@@ -1,9 +1,9 @@
 # Whole-plugin tests: engine curves / timing / nulls, processor stress, state, sessions of released versions, Drum Multiview
 # (with the installed ST Sat / ST EQ AUs loaded in-process) and editor snapshots (PNG).
-#   StDcPluginTests [--state-compat] [--snapshot <dir>] [--video <dir> [scene ...]]
+#   StDcPluginTests [--state-compat] [--sound] [--listening] [--feel] [--auto-gain] [--snapshot <dir>] [--video <dir> [scene ...]]
 # Links the plugin's shared-code library, so it exercises the real processor.
 juce_add_console_app(StDcPluginTests PRODUCT_NAME "StDcPluginTests")
-target_sources(StDcPluginTests PRIVATE PluginTests.cpp PictureTests.cpp StateCompat.cpp VideoRender.cpp)
+target_sources(StDcPluginTests PRIVATE PluginTests.cpp AutoGainTests.cpp FeelTests.cpp SoundTests.cpp PictureTests.cpp StateCompat.cpp VideoRender.cpp)
 target_compile_features(StDcPluginTests PRIVATE cxx_std_20)
 target_link_libraries(StDcPluginTests PRIVATE STDC)
 target_include_directories(StDcPluginTests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../Source")

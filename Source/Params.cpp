@@ -9,7 +9,7 @@ using namespace st::params;
 const juce::StringArray& ids::roleSettingIds()
 {
     static const juce::StringArray a { threshold, ratio, knee, range, attack, release, autoRelease, drive, character,
-                                       mix, scHighPass, stereoLink, autoGain };
+                                       mix, scHighPass, autoGain, releaseFast };
     return a;
 }
 
@@ -41,7 +41,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeFloat (ids::knee, "Knee", linear (0.0f, 24.0f, 0.01f), 6.0f, dbAttributes()));
         g->addChild (makeFloat (ids::range, "Range", linear (0.0f, 48.0f, 0.01f), 24.0f, rangeAttributes));
         g->addChild (makeFloat (ids::attack, "Attack", skewed (0.02f, 250.0f, 5.0f, 0.001f), 10.0f, msAttributes()));
-        g->addChild (makeFloat (ids::release, "Release", skewed (5.0f, 2500.0f, 150.0f, 0.01f), 150.0f, msAttributes()));
+        g->addChild (makeFloat (ids::release, "Release", skewed (limits::releaseMin, 2500.0f, 150.0f, 0.01f), 150.0f, msAttributes()));
         g->addChild (makeBool (ids::autoRelease, "Auto Release", false));
         g->addChild (makeFloat (ids::scHighPass, "Side-Chain High-Pass", logarithmic (20.0f, 500.0f), 20.0f, hpfAttributes));
         g->addChild (makeFloat (ids::stereoLink, "Stereo Link", linear (0.0f, 100.0f, 0.01f), 100.0f, percentAttributes()));
@@ -63,6 +63,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         g->addChild (makeBool (ids::bypass, "Bypass", false));
         layout.add (std::move (g));
     }
+
+    // Added in 0.4.0. Only ever add below, with a higher hint for every release. A session from before doesn't have them: their
+    // defaults are its sound.
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ids::autoGainMode, 2 }, "Auto Gain Mode", juce::StringArray { "Curve", "Measured" }, (int) AutoGain::curve),
+                std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ids::releaseFast, 2 }, "Release Below 5 ms", logarithmic (0.1f, limits::releaseMin), limits::releaseMin, msAttributes()),
+                std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ids::delta, 2 }, "Delta", false));
     return layout;
 }
 

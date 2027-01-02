@@ -11,6 +11,26 @@ namespace
 
 float Saturator::shape (int character, float x) noexcept { return Colour::shape (kindOf (character), x); }
 
+float Saturator::expectedGainDb (int character, float drive01, float levelDb) noexcept
+{
+    if (drive01 <= 0.0005f) return 0.0f;
+    const auto kind = kindOf (character);
+    const float in = st::dsp::dbToGain (drive01 * 24.0f), out = Colour::levelAfter (kind, in), wet = juce::jmin (1.0f, drive01 * 6.0f);
+    // music is spread about like noise: a few points of that, both ways, because the curves aren't even
+    constexpr float at[] = { 0.5f, 1.2f, 2.1f }, often[] = { 0.55f, 0.35f, 0.1f };
+    const float rms = st::dsp::dbToGain (levelDb);
+    float before = 0.0f, after = 0.0f, mean = 0.0f;
+    for (int i = 0; i < 3; ++i)
+        for (float sign : { -1.0f, 1.0f })
+        {
+            const float x = sign * at[i] * rms, y = x + wet * (out * Colour::shape (kind, in * x) - x);
+            before += often[i] * x * x;
+            after += often[i] * y * y;
+            mean += 0.5f * often[i] * y;
+        }
+    return st::dsp::powerToDb (juce::jmax (1.0e-12f, after - mean * mean) / juce::jmax (1.0e-12f, before));
+}
+
 void Saturator::prepare (double sampleRate, int numChannels)
 {
     fs = sampleRate > 0.0 ? sampleRate : 48000.0;

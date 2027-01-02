@@ -3,6 +3,93 @@
 namespace stdc
 {
 
+//==============================================================================
+juce::String LearnedGain::toString() const
+{
+    juce::StringArray a;
+    for (float v : { match.gainDb, match.levelDb, match.seconds, levels.middle, levels.variance, levels.weight }) a.add (juce::String (v));
+    return a.joinIntoString (" ");
+}
+
+LearnedGain LearnedGain::fromString (const juce::String& text)
+{
+    const auto a = juce::StringArray::fromTokens (text, " ", {});
+    LearnedGain g;
+    if (a.size() != 6) return g;
+    auto at = [&a] (int i, float lo, float hi) { const float v = a[i].getFloatValue(); return std::isfinite (v) ? juce::jlimit (lo, hi, v) : lo; };
+    g.match = { at (0, st::dsp::LoudnessMatch::leastDb, st::dsp::LoudnessMatch::mostDb), at (1, -120.0f, 60.0f), at (2, 0.0f, (float) st::dsp::LoudnessMatch::memory) };
+    g.levels = { at (3, -120.0f, 60.0f), at (4, 0.0f, 2500.0f), at (5, 0.0f, 1.0e6f) };
+    return g;
+}
+
+LearnedGain Engine::getLearned() const noexcept
+{
+    auto at = [this] (size_t i) { return kept[i].load (std::memory_order_relaxed); };
+    return { { at (0), at (1), at (2) }, { at (3), at (4), at (5) } };
+}
+
+void Engine::setLearned (const LearnedGain& g) noexcept
+{
+    store (g);
+    newlyGiven = true;
+    newStart = true;
+}
+
+void Engine::store (const LearnedGain& g) noexcept
+{
+    size_t i = 0;
+    for (float v : { g.match.gainDb, g.match.levelDb, g.match.seconds, g.levels.middle, g.levels.variance, g.levels.weight }) kept[i++].store (v, std::memory_order_relaxed);
+}
+
+void Engine::keepLearned() noexcept
+{
+    if (newStart) return;             // (somebody has just given us something newer)
+    store ({ match.getLearned(), levels });
+    keptFor = settings;
+}
+
+void Engine::beginFromLearned() noexcept
+{
+    const auto g = getLearned();
+    match.start (g.match);
+    levels = g.levels;
+    if (newlyGiven.exchange (false)) keptFor = settings;
+    follow (keptFor, settings);
+    if (! settings.measured) return;
+    makeupDb.store (match.getGainDb(), std::memory_order_relaxed);
+    matchGain.setTarget (settings.autoGain ? st::dsp::dbToGain (match.getGainDb()) : 1.0f);
+}
+
+void Engine::setOffline (bool b) noexcept
+{
+    if (b != std::exchange (offline, b)) newStart = true;
+}
+
+/** A control has moved: what it does to the loudness of the wet signal, by the curve over the levels the detector has heard, so that
+    the measured gain is right at once. */
+void Engine::follow (const EngineSettings& was, const EngineSettings& now) noexcept
+{
+    if (was == now || ! match.knowsAnything()) return;
+    const float shift = now.externalSidechain ? 0.0f : now.inputDb - was.inputDb;
+    auto gainOf = [this] (const EngineSettings& s, float up)
+    {
+        return levels.through ([&] (float db)
+        {
+            const float in = db + up, gr = Compressor::staticGainDb (in, s.comp);
+            // (a detector hears peaks: the signal itself is about 6 dB lower)
+            const float wet = st::dsp::dbToGain (gr + Saturator::expectedGainDb (s.character, s.drive, in + gr - 6.0f));
+            return st::dsp::gainToDb (1.0f + s.mix * (wet - 1.0f));
+        });
+    };
+    float doubt = 0.0f;                 // what can't be foreseen
+    if (was.comp.algorithm != now.comp.algorithm || was.externalSidechain != now.externalSidechain) doubt = 0.5f;
+    else if (! juce::exactlyEqual (was.comp.attackMs, now.comp.attackMs) || ! juce::exactlyEqual (was.comp.releaseMs, now.comp.releaseMs) || was.comp.autoRelease != now.comp.autoRelease
+             || ! juce::exactlyEqual (was.comp.stereoLink, now.comp.stereoLink) || ! juce::exactlyEqual (was.scHighPassHz, now.scHighPassHz)) doubt = 0.15f;
+    match.expect (levels.weight > 0.0f ? gainOf (now, shift) - gainOf (was, 0.0f) : 0.0f, doubt);
+    levels.middle += shift;
+}
+
+//==============================================================================
 void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
 {
     fs = sampleRate > 0.0 ? sampleRate : 48000.0;
@@ -15,8 +102,11 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
 
     int maxLatency = 0;
     for (int q = 0; q < 3; ++q) maxLatency = juce::jmax (maxLatency, oversampler.getLatencySamples (q));
-    dryDelay.prepare (channels, maxLatency + 1);
-    dryDelay.setDelay (latency);
+    for (auto* l : { &dryDelay, &deltaDelay })
+    {
+        l->prepare (channels, maxLatency + 1);
+        l->setDelay (latency);
+    }
 
     comp.prepare (fs, maxBlock);
     saturator.prepare (fs * (double) st::dsp::Oversampler::factorForIndex (quality), channels);
@@ -25,11 +115,13 @@ void Engine::prepare (double sampleRate, int maxBlockSize, int numChannels)
     lastHpf = -1.0f;
 
     dry.setSize (channels, maxBlock, false, true, true);
+    taken.setSize (channels, maxBlock, false, true, true);
     inGainRamp.assign ((size_t) maxBlock, 1.0f);
     detector.setSize (channels, maxBlock, false, true, true);
 
-    for (auto* s : { &inGain, &outGain, &makeup, &mixAmount, &bypassAmount })
+    for (auto* s : { &inGain, &outGain, &makeup, &mixAmount, &bypassAmount, &matchGain, &deltaAmount })
         s->prepare (fs, 20.0);
+    match.prepare (fs);
 
     frameLength = juce::jmax (16, juce::roundToInt (fs * 0.004));
     history.setFrameRate (fs / frameLength);
@@ -44,13 +136,20 @@ void Engine::reset() noexcept
     saturator.reset();
     oversampler.reset();
     dryDelay.reset();
+    deltaDelay.reset();
     scS1.fill (st::dsp::pair (0.0));
     scS2.fill (st::dsp::pair (0.0));
     inGain.setCurrentAndTarget (st::dsp::dbToGain (settings.inputDb));
     outGain.setCurrentAndTarget (st::dsp::dbToGain (settings.outputDb));
     mixAmount.setCurrentAndTarget (settings.mix);
     bypassAmount.setCurrentAndTarget (settings.bypass ? 1.0f : 0.0f);
-    makeup.setCurrentAndTarget (st::dsp::dbToGain (makeupDb.load()));
+    makeup.setCurrentAndTarget (settings.measured ? 1.0f : st::dsp::dbToGain (makeupDb.load()));
+    deltaRuns = settings.delta;
+    deltaWarmUp = 0;
+    deltaAmount.setCurrentAndTarget (settings.delta ? 1.0f : 0.0f);
+    newStart = false;
+    beginFromLearned();
+    matchGain.setCurrentAndTarget (matchGain.getTarget());
     lastColour = 0.0f;
     frameCount = 0;
     frameIn = frameOut = frameGr = 0.0f;
@@ -64,9 +163,11 @@ void Engine::setQuality (int index)
     oversampler.setFactorIndex (quality);
     latency = oversampler.getLatencySamples (quality);
     dryDelay.setDelay (latency);
+    deltaDelay.setDelay (latency);
     saturator.prepare (fs * (double) st::dsp::Oversampler::factorForIndex (quality), channels);
     oversampler.reset();
     dryDelay.reset();
+    deltaDelay.reset();
 }
 
 void Engine::updateSidechainFilter() noexcept
@@ -82,6 +183,8 @@ void Engine::updateSidechainFilter() noexcept
 void Engine::setSettings (const EngineSettings& s) noexcept
 {
     if (s == settings) return;   // called for every chunk: nothing below needs doing while nothing moves
+    if (s.measured && ! settings.measured) newStart = true;
+    else if (s.measured) follow (settings, s);
     settings = s;
     applySettings();
 }
@@ -96,10 +199,18 @@ void Engine::applySettings() noexcept
     bypassAmount.setTarget (s.bypass ? 1.0f : 0.0f);
 
     float mk = 0.0f;
-    if (s.autoGain)
+    if (s.autoGain && ! s.measured)
         mk = Compressor::autoMakeupDb (s.comp) + Saturator::driveCompensationDb (s.drive);
-    makeupDb.store (mk, std::memory_order_relaxed);
+    makeupDb.store (s.measured ? match.getGainDb() : mk, std::memory_order_relaxed);
     makeup.setTarget (st::dsp::dbToGain (mk));
+    matchGain.setTarget (s.autoGain && s.measured ? st::dsp::dbToGain (match.getGainDb()) : 1.0f);
+    if (s.delta && ! deltaRuns)
+    {
+        deltaRuns = true;
+        deltaWarmUp = latency;
+        deltaDelay.reset();
+    }
+    deltaAmount.setTarget (s.delta && deltaWarmUp <= 0 ? 1.0f : 0.0f);
     updateSidechainFilter();
 }
 
@@ -110,13 +221,17 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
     const int numCh = juce::jmin (channels, main.getNumChannels());
     if (n <= 0 || numCh <= 0) return;
 
+    if (fromSilence.exchange (false) && settings.measured) reset();
+    if (newStart.exchange (false)) beginFromLearned();
+    const bool matching = settings.measured || matchGain.isSmoothing() || ! juce::exactlyEqual (matchGain.getCurrent(), 1.0f);
+
     // ---- input gain; keep raw input in `dry` when mix/bypass or latency needs it
     float* d[2] = { main.getWritePointer (0), numCh > 1 ? main.getWritePointer (1) : nullptr };
     const bool inGainMoves = inGain.isSmoothing();
     const float inGainNow = inGain.getCurrent();
     const bool anySmoothing = inGainMoves || makeup.isSmoothing() || mixAmount.isSmoothing()
                               || outGain.isSmoothing() || bypassAmount.isSmoothing();
-    const bool needDry = anySmoothing || latency > 0 || mixAmount.getCurrent() < 1.0f || bypassAmount.getCurrent() > 0.0f;
+    const bool needDry = matching || deltaRuns || anySmoothing || latency > 0 || mixAmount.getCurrent() < 1.0f || bypassAmount.getCurrent() > 0.0f;
 
     float inPeak = 0.0f;
     if (inGainMoves) inGain.fillRamp (inGainRamp.data(), n);
@@ -243,6 +358,8 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
 
     // ---- gain computer + ballistics (base rate), applied before the colour stage
     comp.computeGain (detPtrs, numCh, n);
+    if (deltaRuns)
+        for (int c = 0; c < numCh; ++c) std::memcpy (taken.getWritePointer (c), d[c], (size_t) n * sizeof (float));
     float grMin = 0.0f, grSum = 0.0f;
     if (numCh == 2 && comp.wasLinkedMono())
     {
@@ -298,6 +415,13 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
         }
     }
     const float grMean = grSum / (float) (n * numCh);
+    if (deltaRuns)
+        for (int c = 0; c < numCh; ++c)
+        {
+            float* t = taken.getWritePointer (c);
+            const float* x = d[c];
+            for (int i = 0; i < n; ++i) t[i] -= x[i];
+        }
 
     // ---- oversampled colour: engine harmonics + drive (bypass oversampler completely at 1x)
     {
@@ -319,8 +443,10 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
         lastColour = colour;
     }
 
-    // ---- make-up, mix, output, bypass (fused with outPeak)
+    // ---- make-up, mix, output, bypass (fused with outPeak). Old sessions depend on the last bit here
     float outPeak = 0.0f;
+    if (matching || deltaRuns) outPeak = finish (d, numCh, n, inGainMoves, inGainNow);
+    else
     {
         const float* raw[2] = { dry.getReadPointer (0), numCh > 1 ? dry.getReadPointer (1) : nullptr };
         if (anySmoothing)
@@ -408,6 +534,91 @@ void Engine::process (juce::AudioBuffer<float>& main, const juce::AudioBuffer<fl
         frameIn = frameOut = frameGr = 0.0f;
         frameDet = -120.0f;
     }
+}
+
+/** The end of the path with the measured Auto Gain or Delta in use; returns the output's peak. */
+float Engine::finish (float* const* d, int numCh, int n, bool inGainMoves, float inGainNow) noexcept
+{
+    using namespace st::dsp;
+    const float* raw[2] = { dry.getReadPointer (0), numCh > 1 ? dry.getReadPointer (1) : nullptr };
+    float* t[2] = { taken.getWritePointer (0), numCh > 1 ? taken.getWritePointer (1) : nullptr };
+
+    // ---- the mix, and its share of what was taken away
+    if (inGainMoves || makeup.isSmoothing() || mixAmount.isSmoothing())
+    {
+        if (! inGainMoves) std::fill_n (inGainRamp.begin(), n, inGainNow);
+        for (int i = 0; i < n; ++i)
+        {
+            const float mk = makeup.getNext(), mx = mixAmount.getNext();
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float in = raw[c][i] * inGainRamp[(size_t) i];
+                d[c][i] = in + mx * (d[c][i] * mk - in);
+                if (deltaRuns) t[c][i] *= mx;
+            }
+        }
+    }
+    else
+    {
+        const float mx = mixAmount.getCurrent(), wet = mx * makeup.getCurrent(), untouched = (1.0f - mx) * inGainNow;
+        for (int c = 0; c < numCh; ++c)
+        {
+            float* x = d[c];
+            if (untouched != 0.0f || ! juce::exactlyEqual (wet, 1.0f)) for (int i = 0; i < n; ++i) x[i] = wet * x[i] + untouched * raw[c][i];
+            if (deltaRuns && mx < 1.0f) for (int i = 0; i < n; ++i) t[c][i] *= mx;
+        }
+    }
+    if (deltaRuns)
+    {
+        for (int c = 0; c < numCh; ++c) deltaDelay.processChannel (c, t[c], n);
+        deltaDelay.advance (n);
+        if (deltaWarmUp > 0 && (deltaWarmUp -= n) <= 0) deltaAmount.setTarget (settings.delta ? 1.0f : 0.0f);
+    }
+
+    // ---- measured make-up: the mix against the input
+    if (settings.measured)
+    {
+        const bool moved = match.measure (raw, d, numCh, n, inGain.getCurrent());
+        const float det = comp.getDetectorDb();
+        levels.add (det, settings.externalSidechain ? (float) match.getLastPower() : det > LoudnessMatch::gateDb ? dbToGain (2.0f * det) : 0.0f,
+                    1.0f - (float) n / (float) (fs * LoudnessMatch::memory));
+        if (moved)
+        {
+            makeupDb.store (match.getGainDb(), std::memory_order_relaxed);
+            if (settings.autoGain) matchGain.setTarget (dbToGain (match.getGainDb()));
+            if (! offline) keepLearned();
+        }
+    }
+
+    // ---- Auto Gain and output gain, Delta, bypass
+    if (matchGain.isSmoothing() || outGain.isSmoothing() || deltaAmount.isSmoothing() || bypassAmount.isSmoothing())
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = matchGain.getNext() * outGain.getNext(), dl = deltaAmount.getNext(), bp = bypassAmount.getNext();
+            for (int c = 0; c < numCh; ++c)
+            {
+                float y = g * d[c][i];
+                if (deltaRuns) y += dl * (t[c][i] - y);
+                d[c][i] = y + bp * (raw[c][i] - y);
+            }
+        }
+    else
+    {
+        const float bp = bypassAmount.getCurrent(), dl = deltaRuns ? deltaAmount.getCurrent() : 0.0f;
+        const float wet = matchGain.getCurrent() * outGain.getCurrent() * (1.0f - dl) * (1.0f - bp), deltaG = dl * (1.0f - bp);
+        for (int c = 0; c < numCh; ++c)
+        {
+            float* x = d[c];
+            if (! juce::exactlyEqual (wet, 1.0f)) for (int i = 0; i < n; ++i) x[i] *= wet;
+            if (deltaG > 0.0f) for (int i = 0; i < n; ++i) x[i] += deltaG * t[c][i];
+            if (bp > 0.0f)     for (int i = 0; i < n; ++i) x[i] += bp * raw[c][i];
+        }
+    }
+    if (deltaRuns && ! settings.delta && ! deltaAmount.isSmoothing()) deltaRuns = false;
+
+    float peak = 0.0f;
+    for (int c = 0; c < numCh; ++c) peak = juce::jmax (peak, peakOf (d[c], n));
+    return peak;
 }
 
 } // namespace stdc

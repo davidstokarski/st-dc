@@ -9,6 +9,8 @@ using namespace stdc;
 namespace
 {
     constexpr int kChunk = 64;   // parameter update granularity (samples)
+    constexpr float linkOfInit = 0.5f;
+    const juce::Identifier learnedGainId ("learnedGain"), estimateWantedId ("autoGainByCurve");
 }
 
 void StDcProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
@@ -23,6 +25,8 @@ void StDcProcessor::Refs::bind (juce::AudioProcessorValueTreeState& s)
     autoGain.bind (s, ids::autoGain);       scHpf.bind (s, ids::scHighPass);
     link.bind (s, ids::stereoLink);         scExt.bind (s, ids::scExternal);
     quality.bind (s, ids::quality);         bypass.bind (s, ids::bypass);
+    autoGainMode.bind (s, ids::autoGainMode); releaseFast.bind (s, ids::releaseFast);
+    delta.bind (s, ids::delta);
 }
 
 StDcProcessor::StDcProcessor()
@@ -35,6 +39,18 @@ StDcProcessor::StDcProcessor()
     registerFactoryPresets (presets);
     stdc::style::applyTheme();   // graphite, warm white and purple
     st::Knob::setDoubleClickEntersValue (true);   // double-click types a value, Cmd-click resets
+
+    // A new instance measures its Auto Gain and links the channels by half. The defaults are the estimate and all the way, for
+    // sessions from before there was a choice. Nobody has changed anything by that: it is no undo step, and Init isn't modified.
+    set (ids::autoGainMode, 1.0f);
+    set (ids::stereoLink, linkOfInit);
+    apvts.copyState();   // (takes the values into the state now, not with the timer)
+    undoManager.clearUndoHistory();
+    std::vector<float> fresh;
+    for (auto* p : getParameters()) fresh.push_back (p->getValue());
+    presets.slotRestored (fresh);
+    // listening to what the compressor takes away is no part of the sound: presets and A/B leave it alone
+    presets.keepParameters = ab.keepParameters = { ids::delta };
     apvts.addParameterListener (ids::quality, this);
 }
 
@@ -81,6 +97,7 @@ stdc::CompSettings StDcProcessor::getCompSettings() const noexcept
     c.rangeDb = refs.range.get();
     c.attackMs = refs.attack.get();
     c.releaseMs = refs.release.get();
+    if (c.releaseMs < limits::releaseMin + 0.005f) c.releaseMs = refs.releaseFast.get();
     c.autoRelease = refs.autoRelease.getBool();
     c.stereoLink = refs.link.get() * 0.01f;
     return c;
@@ -93,11 +110,13 @@ void StDcProcessor::updateEngineSettings() noexcept
     s.inputDb = refs.inGain.get();
     s.outputDb = refs.outGain.get();
     s.autoGain = refs.autoGain.getBool();
+    s.measured = refs.autoGainMode.getInt() == (int) AutoGain::measured;
     s.drive = refs.drive.get() * 0.01f;
     s.character = juce::jlimit (0, 2, refs.character.getInt());
     s.mix = refs.mix.get() * 0.01f;
     s.scHighPassHz = refs.scHpf.get();
     s.externalSidechain = refs.scExt.getBool();
+    s.delta = refs.delta.getBool();
     s.bypass = refs.bypass.getBool();
     engine.setSettings (s);
 }
@@ -152,6 +171,7 @@ void StDcProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     preAnalyzer.push (main.getArrayOfReadPointers(), channels, total);
 
     if (watcher.take()) updateEngineSettings();
+    engine.setOffline (isNonRealtime());
 
     for (int start = 0; start < total; start += kChunk)
     {
@@ -177,7 +197,7 @@ void StDcProcessor::selectRole (int role)
 {
     role = juce::jlimit (0, kNumRoles - 1, role);
     undoManager.beginNewTransaction ("Drum part: " + juce::String (getRoleInfo (role).name));
-    auto set = [this] (const juce::String& id, float plain)
+    auto setPlain = [this] (const juce::String& id, float plain)
     {
         if (auto* p = apvts.getParameter (id))
         {
@@ -186,10 +206,64 @@ void StDcProcessor::selectRole (int role)
             p->endChangeGesture();
         }
     };
-    set (ids::role, (float) role);
-    set (ids::engine, 0.0f);
-    for (auto& [id, value] : getRoleInfo (role).startingPoint) set (id, value);
+    if (! refs.autoGain.getBool() && ! wantsEstimate()) set (ids::autoGainMode, 1.0f);      // (the starting points switch it on)
+    setPlain (ids::role, (float) role);
+    setPlain (ids::engine, 0.0f);
+    for (auto& [id, value] : getRoleInfo (role).startingPoint) setPlain (id, value);
+    setPlain (ids::releaseFast, limits::releaseMin);
     undoManager.beginNewTransaction();
+}
+
+void StDcProcessor::set (const juce::String& id, float normalised)
+{
+    auto& p = param (id);
+    if (juce::exactlyEqual (p.getValue(), normalised)) return;
+    p.beginChangeGesture();
+    p.setValueNotifyingHost (normalised);
+    p.endChangeGesture();
+}
+
+bool StDcProcessor::wantsEstimate() const { return (bool) uiState.getProperty (estimateWantedId, false); }
+
+void StDcProcessor::setAutoGain (bool on)
+{
+    st::ValueEntry::closeAny();                  // what was typed comes before this
+    st::WheelTurn::endAny();
+    undoManager.takeValues();
+    undoManager.beginNewTransaction();
+    if (on && ! wantsEstimate()) set (ids::autoGainMode, 1.0f);
+    set (ids::autoGain, on ? 1.0f : 0.0f);
+    st::gesture::nameStep (param (ids::autoGain), &undoManager);
+}
+
+void StDcProcessor::setAutoGainMode (AutoGain mode)
+{
+    uiState.setProperty (estimateWantedId, mode == AutoGain::curve, nullptr);
+    st::ValueEntry::closeAny();
+    st::WheelTurn::endAny();
+    undoManager.takeValues();
+    undoManager.beginNewTransaction();
+    set (ids::autoGainMode, mode == AutoGain::measured ? 1.0f : 0.0f);
+    st::gesture::nameStep (param (ids::autoGainMode), &undoManager);
+}
+
+//==============================================================================
+void StDcProcessor::prepareState (juce::ValueTree& state, const juce::ValueTree& saved, Origin origin) const
+{
+    if (origin != Origin::factoryPreset) return;
+    auto put = [&state] (const juce::String& id, float plain) { if (auto p = state.getChildWithProperty ("id", id); p.isValid()) p.setProperty ("value", plain, nullptr); };
+    put (ids::autoGainMode, (float) AutoGain::measured);
+    if (st::PresetManager::getNameIn (saved) == "Init") put (ids::stereoLink, 100.0f * linkOfInit);
+}
+
+void StDcProcessor::addToSession (juce::ValueTree& window) const
+{
+    if (const auto learned = engine.getLearned(); ! learned.isEmpty()) window.setProperty (learnedGainId, learned.toString(), nullptr);
+}
+
+void StDcProcessor::takeFromSession (const juce::ValueTree& window)
+{
+    engine.setLearned (LearnedGain::fromString (window.getProperty (learnedGainId).toString()));
 }
 
 std::unique_ptr<juce::Component> StDcProcessor::createStripView()

@@ -28,8 +28,21 @@ namespace ids
     inline const juce::String quality       = "oversampling";
     inline const juce::String bypass        = "bypass";
 
+    // since 0.4.0
+    inline const juce::String autoGainMode  = "auto_gain_mode"; // estimated from the curve, or measured
+    inline const juce::String releaseFast   = "release_fast";   // the release while `release` is at its minimum
+    inline const juce::String delta         = "delta";          // hear what compression takes away
+
     /** Parameters a drum part sets when it is picked in the UI (its starting point). */
     const juce::StringArray& roleSettingIds();
+}
+
+/** How Auto Gain finds the make-up gain. */
+enum class AutoGain { curve, measured };
+
+namespace limits
+{
+    constexpr float releaseMin = 5.0f;       // ms, of the released parameter: release_fast goes on below it
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

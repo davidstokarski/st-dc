@@ -26,6 +26,10 @@ public:
     /** Level compensation (dB) Auto Gain applies for a drive amount (the drive adds body / loudness). */
     static float driveCompensationDb (float drive01) noexcept { return -0.45f * drive01 * 24.0f; }
 
+    /** About how much louder Drive makes a signal of this level (dB, mean square), by the curve at rest: what Auto Gain expects when
+        the knob moves, before it has heard it. */
+    static float expectedGainDb (int character, float drive01, float levelDb) noexcept;
+
     /** Static curve of the Drive stage for one character at a drive amount (for tests / UI). */
     static float shape (int character, float x) noexcept;
 

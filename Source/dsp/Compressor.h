@@ -13,7 +13,7 @@ struct CompSettings
     float kneeDb = 6.0f;
     float rangeDb = 24.0f;       // >= 48 = unlimited
     float attackMs = 10.0f;
-    float releaseMs = 150.0f;
+    float releaseMs = 150.0f;    // 0.1 on
     bool autoRelease = false;
     float stereoLink = 1.0f;     // 0..1
 
@@ -74,6 +74,7 @@ private:
     // derived per settings
     float attCoeff = 1.0f, relCoeff = 1.0f, rmsCoeff = 1.0f, rmsBlend = 0.0f;
     float slowAttCoeff = 1.0f, slowRelCoeff = 1.0f, fastRelCoeff = 1.0f, optoFastRel = 1.0f, optoSlowAtt = 1.0f;
+    float fastestRel = 1.0f;               // limit of all releases in a feedback loop
     float releaseRateDbPerSample = 0.0f;   // Punch VCA linear release
     double attLog2 = 0.0;                  // std::log2 (1 - attCoeff) for Punch VCA programme-dependent attack
     float attSmall = 0.0f, attBig = 0.0f;

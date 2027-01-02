@@ -46,37 +46,37 @@ namespace
                        "Bus VCA: low ratio glue. A slow attack keeps the hits, Auto release keeps it from pumping.",
                        { { threshold, -18.0f }, { ratio, 4.0f }, { knee, 6.0f }, { range, 12.0f }, { attack, 10.0f },
                          { release, 200.0f }, { autoRelease, 1.0f }, { drive, 10.0f }, { character, 1.0f },
-                         { mix, 100.0f }, { scHighPass, 90.0f }, { stereoLink, 100.0f }, { autoGain, 1.0f } } });
+                         { mix, 100.0f }, { scHighPass, 90.0f }, { autoGain, 1.0f } } });
         r.push_back ({ "Kick", "Kick", Algorithm::punchVca,
                        "Punch VCA: RMS sensing keeps the low end steady; the beater gets through the programme-dependent attack.",
                        { { threshold, -20.0f }, { ratio, 4.0f }, { knee, 3.0f }, { range, 18.0f }, { attack, 12.0f },
                          { release, 90.0f }, { autoRelease, 0.0f }, { drive, 15.0f }, { character, 2.0f },
-                         { mix, 100.0f }, { scHighPass, 20.0f }, { stereoLink, 100.0f }, { autoGain, 1.0f } } });
+                         { mix, 100.0f }, { scHighPass, 20.0f }, { autoGain, 1.0f } } });
         r.push_back ({ "Snare", "Snare", Algorithm::fet,
                        "FET: catches the stick fast and adds crack and bite.",
                        { { threshold, -24.0f }, { ratio, 4.0f }, { knee, 3.0f }, { range, 20.0f }, { attack, 1.5f },
                          { release, 70.0f }, { autoRelease, 0.0f }, { drive, 15.0f }, { character, 0.0f },
-                         { mix, 100.0f }, { scHighPass, 60.0f }, { stereoLink, 100.0f }, { autoGain, 1.0f } } });
+                         { mix, 100.0f }, { scHighPass, 60.0f }, { autoGain, 1.0f } } });
         r.push_back ({ "Tom", "Tom", Algorithm::fet,
                        "FET with a slower attack: the stick stays, the ring comes up.",
                        { { threshold, -26.0f }, { ratio, 6.0f }, { knee, 4.0f }, { range, 18.0f }, { attack, 8.0f },
                          { release, 140.0f }, { autoRelease, 0.0f }, { drive, 10.0f }, { character, 0.0f },
-                         { mix, 100.0f }, { scHighPass, 50.0f }, { stereoLink, 100.0f }, { autoGain, 1.0f } } });
+                         { mix, 100.0f }, { scHighPass, 50.0f }, { autoGain, 1.0f } } });
         r.push_back ({ "Cymbals", "Cym", Algorithm::opto,
                        "Opto: slow, soft levelling with no transient grab, so the wash doesn't swirl or pump.",
                        { { threshold, -22.0f }, { ratio, 3.0f }, { knee, 12.0f }, { range, 9.0f }, { attack, 10.0f },
                          { release, 900.0f }, { autoRelease, 0.0f }, { drive, 0.0f }, { character, 1.0f },
-                         { mix, 100.0f }, { scHighPass, 160.0f }, { stereoLink, 100.0f }, { autoGain, 1.0f } } });
+                         { mix, 100.0f }, { scHighPass, 160.0f }, { autoGain, 1.0f } } });
         r.push_back ({ "Room", "Room", Algorithm::fetAll,
                        "FET All: crushed, distorted, pumping room. Blend it in with Mix.",
                        { { threshold, -30.0f }, { ratio, 20.0f }, { knee, 0.0f }, { range, 36.0f }, { attack, 0.1f },
                          { release, 60.0f }, { autoRelease, 0.0f }, { drive, 25.0f }, { character, 0.0f },
-                         { mix, 70.0f }, { scHighPass, 40.0f }, { stereoLink, 100.0f }, { autoGain, 1.0f } } });
+                         { mix, 70.0f }, { scHighPass, 40.0f }, { autoGain, 1.0f } } });
         r.push_back ({ "Verb", "Verb", Algorithm::variMu,
                        "Vari-Mu: ratio rises with level for dense, even reverb tails.",
                        { { threshold, -26.0f }, { ratio, 3.0f }, { knee, 10.0f }, { range, 14.0f }, { attack, 25.0f },
                          { release, 350.0f }, { autoRelease, 1.0f }, { drive, 10.0f }, { character, 0.0f },
-                         { mix, 100.0f }, { scHighPass, 120.0f }, { stereoLink, 100.0f }, { autoGain, 1.0f } } });
+                         { mix, 100.0f }, { scHighPass, 120.0f }, { autoGain, 1.0f } } });
         return r;
     }
 }

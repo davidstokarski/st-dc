@@ -346,21 +346,26 @@ void Compressor::setSettings (const CompSettings& s) noexcept
     }
 
     attCoeff = coeff (attack);
-    relCoeff = coeff (release);
+    // below 5 ms: a feedback loop settles within a sample at best, and would swing if it were asked for more
+    const bool quick = s.releaseMs < limits::releaseMin;
+    const float b = juce::jmax (-0.96f, slopeFor (s.ratio));
+    fastestRel = quick && feedback ? 1.0f / (1.0f - 1.7f * b / (1.0f + b)) : 1.0f;
+    relCoeff = juce::jmin (fastestRel, coeff (release));
     rmsCoeff = coeff (rmsMs);
     rmsPlan.set (1.0 - (double) rmsCoeff, (double) rmsCoeff, 1.0 - (double) rmsCoeff, (double) rmsCoeff);
     attLog2 = attCoeff < 1.0f ? std::log2 ((double) juce::jmax (1.0e-30f, 1.0f - attCoeff)) : -100.0;
     attSmall = 1.0f - std::pow (1.0f - attCoeff, 0.5f);
     attBig   = 1.0f - std::pow (1.0f - attCoeff, 4.0f);
     // auto release: a fast stage recovers short hits, a slow stage holds sustained compression
-    fastRelCoeff = coeff (juce::jmax (10.0f, release * 0.35f));
+    // (not below 10 ms, but for a release below 5 ms, which comes down to it from there)
+    fastRelCoeff = juce::jmin (fastestRel, coeff (juce::jmax (quick ? juce::jmin (10.0f, 2.0f * s.releaseMs) : 10.0f, release * 0.35f)));
     slowAttCoeff = coeff (juce::jlimit (150.0f, 1500.0f, release * 10.0f));
-    slowRelCoeff = coeff (release * 3.0f);
+    slowRelCoeff = juce::jmin (fastestRel, coeff (release * 3.0f));
     // opto: fast part of the release (~50% of the reduction) and slower attack of the slow part
     optoFastRel = coeff (juce::jlimit (40.0f, 90.0f, release * 0.06f));
     optoSlowAtt = coeff (attack * 3.0f);
     // punch VCA: constant-rate release, `release` = time to recover 10 dB
-    releaseRateDbPerSample = (float) (10.0 / ((double) juce::jmax (1.0f, release) * 0.001 * fs));
+    releaseRateDbPerSample = (float) (10.0 / ((double) juce::jmax (0.1f, release) * 0.001 * fs));
 }
 
 /** Attack and release of one channel's gain reduction, taken out of the class for a sample loop. */
@@ -594,7 +599,7 @@ void Compressor::computeFeedback (const float* const* detector, int n) noexcept
     const float rawB = juce::jmax (-0.96f, slopeFor (settings.ratio));
     const bool touchy = attCoeff * (1.0f - 1.7f * rawB / (1.0f + rawB)) >= 1.0f;
     // opto: the slow tail lengthens with how long / hard the cell has been lit (memory, per block)
-    const float optoSlowRel = opto ? coeff (settings.releaseMs * (1.0f + optoMemory * (settings.autoRelease ? 2.0f : 1.0f))) : 0.0f;
+    const float optoSlowRel = opto ? juce::jmin (fastestRel, coeff (settings.releaseMs * (1.0f + optoMemory * (settings.autoRelease ? 2.0f : 1.0f)))) : 0.0f;
 
     auto updateOptoMemory = [&] (const float* ga, const float* gb, bool linked) noexcept
     {

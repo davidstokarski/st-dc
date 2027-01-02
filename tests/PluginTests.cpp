@@ -860,7 +860,7 @@ int main (int argc, char** argv)
     }
     if (args.contains ("--record-sound")) { juce::ScopedJuceInitialiser_GUI gui; recordSound(); return 0; }
     if (args.contains ("--auto-gain")) { juce::ScopedJuceInitialiser_GUI gui; printAutoGain(); return 0; }
-    for (auto& [option, run] : { std::pair { "--sound", runSoundTests }, { "--listening", runListeningTests }, { "--feel", runFeelTests } })
+    for (auto& [option, run] : { std::pair<const char*, int (*) (int&)> { "--sound", runSoundTests }, { "--listening", runListeningTests }, { "--feel", runFeelTests } })
         if (args.contains (option))
         {
             juce::ScopedJuceInitialiser_GUI gui;
